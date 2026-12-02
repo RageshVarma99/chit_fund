@@ -20,7 +20,7 @@ Do not add a README, license, or gitignore in GitHub.
 From this project folder, push the prepared commit:
 
 ```bash
-git --git-dir=/tmp/chit_fund_git --work-tree="/home/qualviz/Documents/Ragesh/Chit Fund/chit-fund-app" push -u origin main
+git push origin main
 ```
 
 ## 3. Publish the Frontend
@@ -53,7 +53,7 @@ Health Check Path: /health
 Set Render environment variables:
 
 ```text
-MONGODB_URI=mongodb+srv://USER:PASSWORD@CLUSTER.mongodb.net/chitfund
+MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/chitfund?retryWrites=true&w=majority
 CLIENT_ORIGIN=https://RageshVarma99.github.io
 UPLOADS_DIR=./uploads
 ```

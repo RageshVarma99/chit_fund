@@ -18,7 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import {
   Table,
@@ -55,6 +55,13 @@ import {
   ChevronRight,
   TrendingUp,
   ArrowRight,
+  LayoutDashboard,
+  FileText,
+  Menu,
+  LogOut,
+  UserCog,
+  UserRound,
+  LockKeyhole,
 } from "lucide-react";
 import {
   getClients,
@@ -369,7 +376,7 @@ function App() {
   });
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
   const [loginError, setLoginError] = useState("");
-  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showUserMgmt, setShowUserMgmt] = useState(false);
   const [userList, setUserList] = useState([]);
   const [userForm, setUserForm] = useState(null);
@@ -937,7 +944,7 @@ function App() {
   const handleLogout = () => {
     setCurrentUser(null);
     localStorage.removeItem("chitfund_user");
-    setShowProfileMenu(false);
+    setSidebarOpen(false);
     setActiveTab("dashboard");
   };
 
@@ -971,7 +978,7 @@ function App() {
   }, [activeTab, dashPaused]);
 
   const openUserMgmt = async () => {
-    setShowProfileMenu(false);
+    setSidebarOpen(false);
     const users = await getUsers();
     setUserList(users);
     setShowUserMgmt(true);
@@ -1049,157 +1056,265 @@ function App() {
   // ── Login screen ──────────────────────────────────────────────────────────
   if (!currentUser) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
-        <div className="w-full max-w-sm space-y-6">
-          <div className="flex flex-col items-center gap-3">
-            <img src={LOGO_B64} alt="Logo" className="h-20 w-20 object-contain" />
-            <div className="text-center">
-              <h1 className="text-2xl font-bold tracking-tight">AKNITH CHITS</h1>
-              <p className="text-sm text-slate-500">Chit Fund Management System</p>
+      <div className="grid min-h-screen bg-background lg:grid-cols-[1.05fr_1fr]">
+        {/* Brand panel */}
+        <div className="relative hidden flex-col justify-between overflow-hidden bg-sidebar p-12 text-sidebar-foreground lg:flex">
+          <div className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 rounded-full border border-white/10" />
+          <div className="pointer-events-none absolute -right-8 -top-8 h-64 w-64 rounded-full border border-white/10" />
+          <div className="pointer-events-none absolute -bottom-32 -left-20 h-[28rem] w-[28rem] rounded-full bg-gold/10 blur-3xl" />
+
+          <div className="relative flex items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white p-1.5 shadow-lg">
+              <img src={LOGO_B64} alt="Aknith Chits logo" className="h-full w-full object-contain" />
+            </div>
+            <div>
+              <p className="text-base font-semibold tracking-[0.12em] text-white">AKNITH CHITS</p>
+              <p className="text-xs text-sidebar-foreground/60">Private Limited</p>
             </div>
           </div>
-          <Card className="rounded-2xl border-0 shadow-md">
-            <CardContent className="pt-6 space-y-4">
-              <div>
-                <Label>Username</Label>
-                <Input
-                  placeholder="Enter username"
-                  value={loginForm.username}
-                  onChange={e => setLoginForm(f => ({ ...f, username: e.target.value }))}
-                  onKeyDown={e => e.key === "Enter" && handleLogin()}
-                  autoFocus
-                />
+
+          <div className="relative max-w-md">
+            <p className="mb-4 text-xs font-semibold uppercase tracking-[0.2em] text-gold">Chit Fund Management System</p>
+            <h2 className="text-4xl font-semibold leading-tight text-white">
+              Clients, groups and collections in one place.
+            </h2>
+            <ul className="mt-8 space-y-3 text-sm text-sidebar-foreground/80">
+              {[
+                "Client records and documents",
+                "Chit groups, schedules and members",
+                "Monthly payment tracking",
+                "Statements and PDF reports",
+              ].map((item) => (
+                <li key={item} className="flex items-center gap-3">
+                  <CheckCircle2 className="h-4 w-4 text-gold" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <p className="relative text-xs text-sidebar-foreground/45">
+            © {currentYear} Aknith Chits Private Limited
+          </p>
+        </div>
+
+        {/* Sign-in form */}
+        <div className="flex items-center justify-center p-6 sm:p-10">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35 }}
+            className="w-full max-w-sm"
+          >
+            <div className="mb-8 flex flex-col items-center gap-3 lg:hidden">
+              <img src={LOGO_B64} alt="Aknith Chits logo" className="h-16 w-16 object-contain" />
+              <p className="text-lg font-semibold tracking-[0.12em]">AKNITH CHITS</p>
+            </div>
+
+            <h1 className="text-2xl font-semibold">Welcome back</h1>
+            <p className="mt-1 text-sm text-muted-foreground">Sign in to your office account to continue.</p>
+
+            <div className="mt-8 space-y-5">
+              <div className="space-y-2">
+                <Label htmlFor="login-username">Username</Label>
+                <div className="relative">
+                  <UserRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    id="login-username"
+                    className="h-11 rounded-xl bg-card pl-10"
+                    placeholder="Enter username"
+                    autoComplete="username"
+                    value={loginForm.username}
+                    onChange={e => setLoginForm(f => ({ ...f, username: e.target.value }))}
+                    onKeyDown={e => e.key === "Enter" && handleLogin()}
+                    autoFocus
+                  />
+                </div>
               </div>
-              <div>
-                <Label>Password</Label>
-                <Input
-                  type="password"
-                  placeholder="Enter password"
-                  value={loginForm.password}
-                  onChange={e => setLoginForm(f => ({ ...f, password: e.target.value }))}
-                  onKeyDown={e => e.key === "Enter" && handleLogin()}
-                />
+              <div className="space-y-2">
+                <Label htmlFor="login-password">Password</Label>
+                <div className="relative">
+                  <LockKeyhole className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    id="login-password"
+                    type="password"
+                    className="h-11 rounded-xl bg-card pl-10"
+                    placeholder="Enter password"
+                    autoComplete="current-password"
+                    value={loginForm.password}
+                    onChange={e => setLoginForm(f => ({ ...f, password: e.target.value }))}
+                    onKeyDown={e => e.key === "Enter" && handleLogin()}
+                  />
+                </div>
               </div>
-              {loginError && <p className="text-sm text-red-500 font-medium">{loginError}</p>}
-              <Button className="w-full rounded-xl" onClick={handleLogin}>
-                Login
+              {loginError && (
+                <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm font-medium text-red-700">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  {loginError}
+                </div>
+              )}
+              <Button className="h-11 w-full rounded-xl text-sm font-semibold shadow-sm" onClick={handleLogin}>
+                Sign in
+                <ArrowRight className="h-4 w-4" />
               </Button>
-            </CardContent>
-          </Card>
+            </div>
+
+            <p className="mt-10 text-center text-xs text-muted-foreground lg:hidden">
+              © {currentYear} Aknith Chits Private Limited
+            </p>
+          </motion.div>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="w-full min-h-screen p-6">
-      <div className="w-full min-h-screen p-6">
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
-          className="mb-8 flex flex-col gap-4 md:flex-row md:items-center md:justify-between"
-        >
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight">
-              Chit Fund Management
-            </h1>
-            <p className="text-slate-600">
-              Manage clients, create groups, assign existing members, and track
-              monthly payments for one year.
-            </p>
-          </div>
-          <div className="relative" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setShowProfileMenu(false); }}>
-            <button
-              className="flex items-center gap-2 rounded-full bg-slate-100 hover:bg-slate-200 px-4 py-2 text-sm font-medium transition-colors"
-              onClick={() => setShowProfileMenu(p => !p)}
-            >
-              <div className="h-7 w-7 rounded-full bg-green-700 text-white text-xs font-bold flex items-center justify-center">
-                {(currentUser.displayName || currentUser.username || "U")[0].toUpperCase()}
-              </div>
-              <span>{currentUser.displayName || currentUser.username}</span>
-              <span className="text-[10px] text-slate-400">{isSuperAdmin ? "Super Admin" : "Operator"}</span>
-            </button>
-            {showProfileMenu && (
-              <div className="absolute right-0 top-12 z-50 w-48 rounded-xl border bg-white shadow-lg py-1">
-                <div className="px-4 py-2 border-b">
-                  <p className="text-xs font-semibold">{currentUser.displayName || currentUser.username}</p>
-                  <p className="text-[11px] text-slate-400">{isSuperAdmin ? "Super Admin" : "Operator"}</p>
-                </div>
-                {isSuperAdmin && (
-                  <button
-                    className="w-full text-left px-4 py-2 text-sm hover:bg-slate-50 transition-colors"
-                    onClick={openUserMgmt}
-                  >
-                    Manage Users
-                  </button>
-                )}
-                <button
-                  className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50 transition-colors"
-                  onClick={handleLogout}
-                >
-                  Logout
-                </button>
-              </div>
-            )}
-          </div>
-        </motion.div>
+  const userName = currentUser.displayName || currentUser.username || "User";
+  const roleLabel = isSuperAdmin ? "Super Admin" : "Operator";
+  const now = new Date();
+  const hour = now.getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const todayLabel = now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const collectionPct = dashboard.totalExpected > 0
+    ? Math.min(100, Math.round((dashboard.totalCollected / dashboard.totalExpected) * 100))
+    : 0;
 
-        <div className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {[
-            { title: "Total Clients", value: dashboard.clients, icon: Users },
-            { title: "Total Groups", value: dashboard.groups, icon: Layers3 },
-            {
-              title: "Collected Amount",
-              value: formatCurrency(dashboard.totalCollected),
-              icon: Wallet,
-            },
-            {
-              title: "Pending Amount",
-              value: formatCurrency(dashboard.totalPending),
-              icon: AlertCircle,
-            },
-          ].map((item) => (
-            <motion.div
-              key={item.title}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-            >
-              <Card className="rounded-2xl border-0 shadow-sm">
-                <CardContent className="flex items-center justify-between p-6">
-                  <div>
-                    <p className="text-sm text-slate-500">{item.title}</p>
-                    <h3 className="mt-2 text-2xl font-semibold">
-                      {item.value}
-                    </h3>
-                  </div>
-                  <div className="rounded-2xl bg-slate-100 p-3">
-                    <item.icon className="h-6 w-6" />
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          ))}
+  const navItems = [
+    { value: "dashboard", label: "Dashboard", icon: LayoutDashboard, show: true },
+    { value: "clients",   label: "Clients",   icon: Users,    show: canDo("clients","view"), count: data.clients.length },
+    { value: "groups",    label: "Groups",    icon: Layers3,  show: canDo("groups","view"),  count: data.groups.length },
+    { value: "payments",  label: "Payments",  icon: Wallet,   show: canDo("payments","view") },
+    { value: "reports",   label: "Reports",   icon: FileText, show: canDo("reports","view") },
+  ].filter((t) => t.show);
+
+  const pageMeta = {
+    dashboard: { title: "Dashboard", subtitle: "Overview of collections, clients and groups" },
+    clients:   { title: "Clients",   subtitle: "Register clients and maintain the client database" },
+    groups:    { title: "Groups",    subtitle: "Create chit groups and assign members" },
+    payments:  { title: "Payments",  subtitle: "Record monthly payments and track dues" },
+    reports:   { title: "Reports",   subtitle: "Chit schedules, member statements and documents" },
+  }[activeTab] || { title: "", subtitle: "" };
+
+  return (
+    <div className="min-h-screen bg-background">
+      {/* Mobile overlay */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] lg:hidden" onClick={() => setSidebarOpen(false)} />
+      )}
+
+      {/* ── Sidebar ── */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-sidebar text-sidebar-foreground shadow-xl transition-transform duration-300 lg:translate-x-0 lg:shadow-none ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
+        <div className="flex items-center gap-3 px-5 py-6">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 shadow-sm">
+            <img src={LOGO_B64} alt="Aknith Chits logo" className="h-full w-full object-contain" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[15px] font-semibold tracking-[0.1em] text-white">AKNITH CHITS</p>
+            <p className="truncate text-[11px] text-sidebar-foreground/55">Chit Fund Management</p>
+          </div>
+          <button
+            className="rounded-lg p-1.5 text-sidebar-foreground/60 hover:bg-white/10 hover:text-white lg:hidden"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close menu"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="flex w-full gap-2 rounded-2xl bg-white p-2 shadow-sm flex-wrap">
-            {[
-              { value: "dashboard", label: "Dashboard", show: true },
-              { value: "clients",   label: "Clients",   show: canDo("clients","view") },
-              { value: "groups",    label: "Groups",    show: canDo("groups","view") },
-              { value: "payments",  label: "Payments",  show: canDo("payments","view") },
-              { value: "reports",   label: "Reports",   show: canDo("reports","view") },
-            ].filter((t) => t.show).map((t) => (
-              <TabsTrigger
-                key={t.value}
-                value={t.value}
-                className="rounded-xl flex-1 font-medium text-slate-500 transition-all data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-md"
+        <div className="mx-5 h-px bg-sidebar-border" />
+
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-5">
+          <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-sidebar-foreground/40">Menu</p>
+          {navItems.map((item) => {
+            const active = activeTab === item.value;
+            return (
+              <button
+                key={item.value}
+                onClick={() => { setActiveTab(item.value); setSidebarOpen(false); }}
+                className={`group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-sm font-medium transition-colors ${
+                  active ? "bg-sidebar-accent text-white" : "text-sidebar-foreground/70 hover:bg-white/5 hover:text-white"
+                }`}
               >
-                {t.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+                <span
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                    active ? "bg-gold text-gold-foreground" : "bg-white/5 text-sidebar-foreground/70 group-hover:text-white"
+                  }`}
+                >
+                  <item.icon className="h-4 w-4" />
+                </span>
+                <span className="flex-1 text-left">{item.label}</span>
+                {item.count != null && (
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${active ? "bg-white/15 text-white" : "bg-white/5 text-sidebar-foreground/60"}`}>
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-sidebar-border p-3">
+          <div className="flex items-center gap-3 rounded-xl bg-white/5 px-3 py-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gold text-sm font-semibold text-gold-foreground">
+              {userName[0].toUpperCase()}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-white">{userName}</p>
+              <p className="text-[11px] text-sidebar-foreground/55">{roleLabel}</p>
+            </div>
+          </div>
+          <div className="mt-2 space-y-0.5">
+            {isSuperAdmin && (
+              <button
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/75 transition-colors hover:bg-white/5 hover:text-white"
+                onClick={openUserMgmt}
+              >
+                <UserCog className="h-4 w-4" /> Manage users
+              </button>
+            )}
+            <button
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/75 transition-colors hover:bg-red-500/15 hover:text-red-100"
+              onClick={handleLogout}
+            >
+              <LogOut className="h-4 w-4" /> Log out
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* ── Main column ── */}
+      <div className="flex min-h-screen flex-col lg:pl-64">
+        <header className="sticky top-0 z-30 border-b border-border/70 bg-background/85 backdrop-blur-md">
+          <div className="flex items-center gap-3 px-4 py-4 md:px-8">
+            <button
+              className="rounded-xl border border-border bg-card p-2 text-foreground shadow-sm lg:hidden"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="min-w-0 flex-1">
+              <h1 className="truncate text-xl font-semibold md:text-2xl">{pageMeta.title}</h1>
+              <p className="hidden truncate text-sm text-muted-foreground sm:block">{pageMeta.subtitle}</p>
+            </div>
+            <div className="hidden items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-medium text-muted-foreground shadow-sm md:flex">
+              <CalendarDays className="h-3.5 w-3.5 text-primary" />
+              {todayLabel}
+            </div>
+            <div
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground shadow-sm"
+              title={`${userName} · ${roleLabel}`}
+            >
+              {userName[0].toUpperCase()}
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 px-4 py-6 md:px-8 md:py-8">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
 
           {/* ── User Management Dialog (super admin only) ── */}
           <Dialog open={showUserMgmt} onOpenChange={o => { if (!o) { setShowUserMgmt(false); setUserForm(null); setEditingUser(null); } }}>
@@ -1216,7 +1331,7 @@ function App() {
                     <div><Label>Password</Label><Input type="password" value={userForm.password} onChange={e => setUserForm(f => ({ ...f, password: e.target.value }))} /></div>
                   </div>
                   <div className="space-y-3 rounded-xl border p-4">
-                    <p className="text-sm font-semibold text-slate-700">Permissions</p>
+                    <p className="text-sm font-semibold text-stone-700">Permissions</p>
                     {[
                       { key: "clients",  label: "Clients",  actions: ["view","create","edit","delete"] },
                       { key: "groups",   label: "Groups",   actions: ["view","create","edit","delete","manageMembers"] },
@@ -1224,7 +1339,7 @@ function App() {
                       { key: "reports",  label: "Reports",  actions: ["view","editSchedule","uploadDocs"] },
                     ].map(({ key, label, actions }) => (
                       <div key={key}>
-                        <p className="text-xs font-medium text-slate-500 uppercase mb-1">{label}</p>
+                        <p className="text-xs font-medium text-stone-500 uppercase mb-1">{label}</p>
                         <div className="flex flex-wrap gap-3">
                           {actions.map(action => (
                             <label key={action} className="flex items-center gap-1.5 text-sm cursor-pointer">
@@ -1251,12 +1366,12 @@ function App() {
                     <Plus className="mr-2 h-4 w-4" /> Add Operator
                   </Button>
                   {userList.length === 0 ? (
-                    <p className="text-sm text-slate-400 py-4 text-center">No operators created yet.</p>
+                    <p className="text-sm text-stone-400 py-4 text-center">No operators created yet.</p>
                   ) : userList.map(u => (
                     <div key={u._id} className="flex items-center justify-between rounded-xl border p-3">
                       <div>
                         <p className="font-medium text-sm">{u.displayName || u.username}</p>
-                        <p className="text-xs text-slate-400">@{u.username}</p>
+                        <p className="text-xs text-stone-400">@{u.username}</p>
                       </div>
                       <div className="flex gap-2">
                         <Button variant="ghost" size="icon" onClick={() => { setEditingUser(u); setUserForm({ username: u.username, password: u.password, displayName: u.displayName || "", permissions: JSON.parse(JSON.stringify(u.permissions || DEFAULT_PERMISSIONS)) }); }}>
@@ -1277,7 +1392,7 @@ function App() {
           <Dialog open={!!deleteUserConfirm} onOpenChange={o => !o && setDeleteUserConfirm(null)}>
             <DialogContent className="max-w-sm">
               <DialogHeader><DialogTitle>Delete Operator?</DialogTitle></DialogHeader>
-              <p className="text-sm text-slate-600">Delete operator <span className="font-semibold">{deleteUserConfirm?.displayName || deleteUserConfirm?.username}</span>? They will no longer be able to log in.</p>
+              <p className="text-sm text-stone-600">Delete operator <span className="font-semibold">{deleteUserConfirm?.displayName || deleteUserConfirm?.username}</span>? They will no longer be able to log in.</p>
               <div className="flex gap-2 pt-2">
                 <Button variant="outline" className="flex-1 rounded-xl" onClick={() => setDeleteUserConfirm(null)}>Cancel</Button>
                 <Button variant="destructive" className="flex-1 rounded-xl" onClick={handleDeleteUser}>Delete</Button>
@@ -1286,71 +1401,141 @@ function App() {
           </Dialog>
 
           <TabsContent value="dashboard" className="space-y-6">
+            {/* ── Welcome banner ── */}
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35 }}
+              className="relative overflow-hidden rounded-3xl bg-sidebar p-6 text-white shadow-lg md:p-8"
+            >
+              <div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full border border-white/10" />
+              <div className="pointer-events-none absolute -right-4 -top-10 h-48 w-48 rounded-full border border-white/10" />
+              <div className="pointer-events-none absolute -bottom-24 left-1/3 h-64 w-64 rounded-full bg-gold/15 blur-3xl" />
+              <div className="relative flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gold">{todayLabel}</p>
+                  <h2 className="mt-2 text-2xl font-semibold md:text-3xl">{greeting}, {userName.split(" ")[0]}</h2>
+                  <p className="mt-2 max-w-md text-sm text-white/70">
+                    Here's how collections are tracking across all chit groups.
+                  </p>
+                </div>
+                <div className="w-full rounded-2xl bg-white/10 p-4 ring-1 ring-white/15 backdrop-blur md:max-w-sm">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/65">Collection progress</span>
+                    <span className="text-lg font-semibold tabular-nums">{collectionPct}%</span>
+                  </div>
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/15">
+                    <div className="h-2 rounded-full bg-gold transition-all" style={{ width: `${collectionPct}%` }} />
+                  </div>
+                  <div className="mt-2.5 flex justify-between text-xs text-white/70 tabular-nums">
+                    <span><span className="font-semibold text-white">{formatCurrency(dashboard.totalCollected)}</span> collected</span>
+                    <span>{formatCurrency(dashboard.totalExpected)} expected</span>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+
+            {/* ── KPI cards ── */}
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {[
+                { title: "Total Clients", value: dashboard.clients, note: "In the client database", icon: Users, tone: "bg-primary/10 text-primary" },
+                { title: "Chit Groups", value: dashboard.groups, note: "Groups currently set up", icon: Layers3, tone: "bg-lime-100 text-lime-800" },
+                { title: "Collected", value: formatCurrency(dashboard.totalCollected), note: `${formatCurrency(dashboard.thisMonthTotal)} this month`, icon: Wallet, tone: "bg-amber-100 text-amber-800" },
+                { title: "Pending", value: formatCurrency(dashboard.totalPending), note: "Awaiting collection", icon: AlertCircle, tone: "bg-rose-100 text-rose-700" },
+              ].map((item, i) => (
+                <motion.div
+                  key={item.title}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.05 * i }}
+                >
+                  <Card className="h-full rounded-2xl border-0 shadow-sm transition-shadow hover:shadow-md">
+                    <CardContent className="flex items-start justify-between gap-4 p-5">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{item.title}</p>
+                        <h3 className="mt-2 truncate text-2xl font-semibold tabular-nums">{item.value}</h3>
+                        <p className="mt-1 truncate text-xs text-muted-foreground">{item.note}</p>
+                      </div>
+                      <div className={`shrink-0 rounded-xl p-2.5 ${item.tone}`}>
+                        <item.icon className="h-5 w-5" />
+                      </div>
+                    </CardContent>
+                  </Card>
+                </motion.div>
+              ))}
+            </div>
+
             <div className="grid gap-6 lg:grid-cols-3">
               {/* ── Sliding carousel ── */}
-              <Card className="lg:col-span-2 rounded-2xl border-0 shadow-sm overflow-hidden" onMouseEnter={() => setDashPaused(true)} onMouseLeave={() => setDashPaused(false)}>
+              <Card className="lg:col-span-2 gap-0 rounded-2xl border-0 py-0 shadow-sm overflow-hidden" onMouseEnter={() => setDashPaused(true)} onMouseLeave={() => setDashPaused(false)}>
                 {/* Slide header tabs */}
-                <div className="flex border-b border-slate-100">
+                <div className="flex border-b border-border/70 bg-muted/40">
                   {[
-                    { label: "Clients", icon: Users },
-                    { label: "Payments", icon: IndianRupee },
-                    { label: "Groups", icon: Layers3 },
+                    { label: "Recent Clients", icon: Users },
+                    { label: "Recent Payments", icon: IndianRupee },
+                    { label: "Group Status", icon: Layers3 },
                   ].map(({ label, icon: Icon }, idx) => (
                     <button
                       key={label}
                       onClick={() => setDashSlide(idx)}
-                      className={`flex flex-1 items-center justify-center gap-2 py-3 text-sm font-medium transition-colors ${
+                      className={`flex flex-1 items-center justify-center gap-2 border-b-2 py-3.5 text-sm font-medium transition-colors ${
                         dashSlide === idx
-                          ? "border-b-2 border-slate-900 text-slate-900"
-                          : "text-slate-400 hover:text-slate-600"
+                          ? "border-primary bg-card text-primary"
+                          : "border-transparent text-muted-foreground hover:text-foreground"
                       }`}
                     >
                       <Icon className="h-4 w-4" />
-                      {label}
+                      <span className="hidden sm:inline">{label}</span>
                     </button>
                   ))}
                 </div>
 
                 {/* Slide body */}
-                <CardContent className="p-0">
+                <CardContent className="min-h-[18rem] p-0">
                   {/* Slide 0: Recent Clients */}
                   {dashSlide === 0 && (
-                    <motion.div key="clients" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="divide-y divide-slate-50">
+                    <motion.div key="clients" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="divide-y divide-border/60">
                       {dashboard.recentClients.length === 0 ? (
-                        <p className="py-10 text-center text-sm text-slate-400">No clients added yet.</p>
+                        <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+                          <Users className="h-8 w-8 text-muted-foreground/40" />
+                          <p className="text-sm text-muted-foreground">No clients added yet.</p>
+                        </div>
                       ) : dashboard.recentClients.map((c) => (
-                        <div key={c._id} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50 transition-colors">
-                          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-700">
+                        <div key={c._id} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-accent/40">
+                          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
                             {(c.name || "?")[0].toUpperCase()}
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="font-medium text-sm truncate">{c.name}</p>
-                            <p className="text-xs text-slate-400">{c.clientCode} · {(c.phones?.[0] || c.phone || "—")}</p>
+                            <p className="text-xs text-muted-foreground">{c.clientCode} · {(c.phones?.[0] || c.phone || "—")}</p>
                           </div>
-                          <ArrowRight className="h-4 w-4 text-slate-300" />
+                          <ArrowRight className="h-4 w-4 text-muted-foreground/40" />
                         </div>
                       ))}
                       {data.clients.length > 6 && (
-                        <p className="py-2 text-center text-xs text-slate-400">+{data.clients.length - 6} more clients</p>
+                        <p className="py-2 text-center text-xs text-muted-foreground">+{data.clients.length - 6} more clients</p>
                       )}
                     </motion.div>
                   )}
 
                   {/* Slide 1: Recent Payments */}
                   {dashSlide === 1 && (
-                    <motion.div key="payments" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="divide-y divide-slate-50">
+                    <motion.div key="payments" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="divide-y divide-border/60">
                       {dashboard.recentPayments.length === 0 ? (
-                        <p className="py-10 text-center text-sm text-slate-400">No payments recorded yet.</p>
+                        <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+                          <IndianRupee className="h-8 w-8 text-muted-foreground/40" />
+                          <p className="text-sm text-muted-foreground">No payments recorded yet.</p>
+                        </div>
                       ) : dashboard.recentPayments.map((p) => (
-                        <div key={p._id} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50 transition-colors">
-                          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-green-50 text-green-700">
+                        <div key={p._id} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-accent/40">
+                          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
                             <IndianRupee className="h-4 w-4" />
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="font-medium text-sm truncate">{p.clientName}</p>
-                            <p className="text-xs text-slate-400">{p.groupName} · {p.month} {p.year}</p>
+                            <p className="text-xs text-muted-foreground">{p.groupName} · {p.month} {p.year}</p>
                           </div>
-                          <span className="text-sm font-semibold text-green-700">{formatCurrency(Number(p.amount))}</span>
+                          <span className="text-sm font-semibold tabular-nums text-emerald-700">{formatCurrency(Number(p.amount))}</span>
                         </div>
                       ))}
                     </motion.div>
@@ -1358,24 +1543,27 @@ function App() {
 
                   {/* Slide 2: Groups Status */}
                   {dashSlide === 2 && (
-                    <motion.div key="groups" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="divide-y divide-slate-50">
+                    <motion.div key="groups" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="divide-y divide-border/60">
                       {dashboard.groupStats.length === 0 ? (
-                        <p className="py-10 text-center text-sm text-slate-400">No groups created yet.</p>
+                        <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+                          <Layers3 className="h-8 w-8 text-muted-foreground/40" />
+                          <p className="text-sm text-muted-foreground">No groups created yet.</p>
+                        </div>
                       ) : dashboard.groupStats.map((g) => {
                         const pct = g.expectedCount > 0 ? Math.min(100, Math.round((g.paidCount / g.expectedCount) * 100)) : 0;
                         return (
-                          <div key={g._id} className="px-5 py-3 hover:bg-slate-50 transition-colors">
+                          <div key={g._id} className="px-5 py-3.5 transition-colors hover:bg-accent/40">
                             <div className="flex items-center justify-between mb-1.5">
                               <p className="font-medium text-sm">{g.name}</p>
-                              <span className="text-xs text-slate-400">{g.memberCount} members · {g.durationMonths}m</span>
+                              <span className="text-xs text-muted-foreground">{g.memberCount} members · {g.durationMonths}m</span>
                             </div>
                             <div className="flex items-center gap-2">
-                              <div className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
-                                <div className="h-2 rounded-full bg-slate-800 transition-all" style={{ width: `${pct}%` }} />
+                              <div className="flex-1 h-2 rounded-full bg-muted overflow-hidden">
+                                <div className="h-2 rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
                               </div>
-                              <span className="text-xs font-medium text-slate-500 w-8 text-right">{pct}%</span>
+                              <span className="text-xs font-medium tabular-nums text-muted-foreground w-9 text-right">{pct}%</span>
                             </div>
-                            <p className="text-xs text-slate-400 mt-1">{g.paidCount} / {g.expectedCount} payments · {formatCurrency(Number(g.monthlyAmount || 0))}/mo</p>
+                            <p className="text-xs text-muted-foreground mt-1 tabular-nums">{g.paidCount} / {g.expectedCount} payments · {formatCurrency(Number(g.monthlyAmount || 0))}/mo</p>
                           </div>
                         );
                       })}
@@ -1384,61 +1572,48 @@ function App() {
                 </CardContent>
 
                 {/* Dot navigation */}
-                <div className="flex items-center justify-between px-5 py-3 border-t border-slate-50">
-                  <button onClick={() => setDashSlide((s) => (s + 2) % 3)} className="rounded-lg p-1 hover:bg-slate-100 transition-colors">
-                    <ChevronLeft className="h-4 w-4 text-slate-400" />
+                <div className="flex items-center justify-between border-t border-border/60 px-5 py-3">
+                  <button onClick={() => setDashSlide((s) => (s + 2) % 3)} className="rounded-lg p-1 transition-colors hover:bg-muted" aria-label="Previous">
+                    <ChevronLeft className="h-4 w-4 text-muted-foreground" />
                   </button>
                   <div className="flex gap-2">
                     {[0, 1, 2].map((i) => (
-                      <button key={i} onClick={() => setDashSlide(i)} className={`h-2 rounded-full transition-all ${dashSlide === i ? "w-6 bg-slate-800" : "w-2 bg-slate-200"}`} />
+                      <button key={i} onClick={() => setDashSlide(i)} aria-label={`Slide ${i + 1}`} className={`h-2 rounded-full transition-all ${dashSlide === i ? "w-6 bg-primary" : "w-2 bg-border"}`} />
                     ))}
                   </div>
-                  <button onClick={() => setDashSlide((s) => (s + 1) % 3)} className="rounded-lg p-1 hover:bg-slate-100 transition-colors">
-                    <ChevronRight className="h-4 w-4 text-slate-400" />
+                  <button onClick={() => setDashSlide((s) => (s + 1) % 3)} className="rounded-lg p-1 transition-colors hover:bg-muted" aria-label="Next">
+                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
                   </button>
                 </div>
               </Card>
 
               {/* ── Collection summary panel ── */}
               <Card className="rounded-2xl border-0 shadow-sm">
-                <CardHeader className="pb-3">
+                <CardHeader className="pb-1">
                   <CardTitle className="flex items-center gap-2 text-base">
-                    <TrendingUp className="h-5 w-5 text-slate-600" /> Collection
+                    <span className="rounded-lg bg-primary/10 p-1.5 text-primary"><TrendingUp className="h-4 w-4" /></span>
+                    Collection Summary
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-5">
-                  {/* Progress bar */}
-                  <div>
-                    <div className="flex justify-between text-xs text-slate-500 mb-1.5">
-                      <span>Collected</span>
-                      <span>{dashboard.totalExpected > 0 ? Math.round((dashboard.totalCollected / dashboard.totalExpected) * 100) : 0}%</span>
+                <CardContent className="space-y-2">
+                  {[
+                    { label: "This Month", value: formatCurrency(dashboard.thisMonthTotal), accent: true },
+                    { label: "Collected", value: formatCurrency(dashboard.totalCollected) },
+                    { label: "Pending", value: formatCurrency(dashboard.totalPending) },
+                    { label: "Total Payments", value: `${dashboard.payments} entries` },
+                    { label: "Active Groups", value: `${dashboard.groups} groups` },
+                    { label: "Current Year", value: String(currentYear) },
+                  ].map(({ label, value, accent }) => (
+                    <div
+                      key={label}
+                      className={`flex items-center justify-between rounded-xl px-3.5 py-3 ${
+                        accent ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted/70"
+                      }`}
+                    >
+                      <span className={`text-xs font-medium ${accent ? "text-primary-foreground/75" : "text-muted-foreground"}`}>{label}</span>
+                      <span className="text-sm font-semibold tabular-nums">{value}</span>
                     </div>
-                    <div className="h-3 rounded-full bg-slate-100 overflow-hidden">
-                      <div
-                        className="h-3 rounded-full bg-slate-800 transition-all"
-                        style={{ width: `${dashboard.totalExpected > 0 ? Math.min(100, (dashboard.totalCollected / dashboard.totalExpected) * 100) : 0}%` }}
-                      />
-                    </div>
-                    <div className="flex justify-between mt-1">
-                      <span className="text-xs font-semibold text-slate-700">{formatCurrency(dashboard.totalCollected)}</span>
-                      <span className="text-xs text-slate-400">{formatCurrency(dashboard.totalExpected)}</span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    {[
-                      { label: "This Month", value: formatCurrency(dashboard.thisMonthTotal), accent: true },
-                      { label: "Pending", value: formatCurrency(dashboard.totalPending) },
-                      { label: "Total Payments", value: `${dashboard.payments} entries` },
-                      { label: "Active Groups", value: `${dashboard.groups} groups` },
-                      { label: "Current Year", value: String(currentYear) },
-                    ].map(({ label, value, accent }) => (
-                      <div key={label} className={`flex items-center justify-between rounded-xl px-3 py-2.5 ${accent ? "bg-slate-900 text-white" : "bg-slate-50"}`}>
-                        <span className={`text-xs ${accent ? "text-slate-300" : "text-slate-500"}`}>{label}</span>
-                        <span className={`text-sm font-semibold ${accent ? "text-white" : "text-slate-800"}`}>{value}</span>
-                      </div>
-                    ))}
-                  </div>
+                  ))}
                 </CardContent>
               </Card>
             </div>
@@ -1456,26 +1631,26 @@ function App() {
                 </DialogHeader>
                 {deleteClientConfirm && (
                   <div className="space-y-4 pt-1">
-                    <div className="rounded-xl bg-slate-50 divide-y divide-slate-200 overflow-hidden text-sm">
+                    <div className="rounded-xl bg-stone-50 divide-y divide-stone-200 overflow-hidden text-sm">
                       {deleteClientConfirm.clientCode && (
                         <div className="flex justify-between px-4 py-2.5">
-                          <span className="text-slate-500">Client Code</span>
+                          <span className="text-stone-500">Client Code</span>
                           <span className="font-mono font-bold">{deleteClientConfirm.clientCode}</span>
                         </div>
                       )}
                       <div className="flex justify-between px-4 py-2.5">
-                        <span className="text-slate-500">Name</span>
+                        <span className="text-stone-500">Name</span>
                         <span className="font-semibold">{deleteClientConfirm.name}</span>
                       </div>
                       {(deleteClientConfirm.phones?.length ? deleteClientConfirm.phones : [deleteClientConfirm.phone]).filter(Boolean).map((p, i) => (
                         <div key={i} className="flex justify-between px-4 py-2.5">
-                          <span className="text-slate-500">{i === 0 ? "Phone" : `Phone ${i + 1}`}</span>
+                          <span className="text-stone-500">{i === 0 ? "Phone" : `Phone ${i + 1}`}</span>
                           <span className="font-semibold">{p}</span>
                         </div>
                       ))}
                       {deleteClientConfirm.email && (
                         <div className="flex justify-between px-4 py-2.5">
-                          <span className="text-slate-500">Email</span>
+                          <span className="text-stone-500">Email</span>
                           <span className="font-semibold">{deleteClientConfirm.email}</span>
                         </div>
                       )}
@@ -1552,7 +1727,7 @@ function App() {
                             />
                             {ph.length > 0 && ph.length !== 10 && <span className="text-xs text-red-500 whitespace-nowrap">{ph.length}/10</span>}
                             {idx > 0 && (
-                              <button type="button" className="text-slate-400 hover:text-red-500"
+                              <button type="button" className="text-stone-400 hover:text-red-500"
                                 onClick={() => setEditClientForm({ ...editClientForm, phones: editClientForm.phones.filter((_, i) => i !== idx) })}>
                                 <X className="h-4 w-4" />
                               </button>
@@ -1652,7 +1827,7 @@ function App() {
                           {idx > 0 && (
                             <button
                               type="button"
-                              className="text-slate-400 hover:text-red-500 transition-colors"
+                              className="text-stone-400 hover:text-red-500 transition-colors"
                               onClick={() => {
                                 const updated = clientForm.phones.filter((_, i) => i !== idx);
                                 setClientForm({ ...clientForm, phones: updated });
@@ -1717,7 +1892,7 @@ function App() {
                     </CardDescription>
                   </div>
                   <div className="relative w-full md:w-72">
-                    <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                    <Search className="absolute left-3 top-3 h-4 w-4 text-stone-400" />
                     <Input
                       className="pl-9"
                       placeholder="Search by name, code, phone"
@@ -1751,7 +1926,7 @@ function App() {
                                 <div className="space-y-0.5">
                                   {(client.phones?.length ? client.phones : [client.phone]).filter(Boolean).map((p, i) => (
                                     <div key={i} className="text-sm">
-                                      {i > 0 && <span className="text-slate-400 text-xs mr-1">Alt:</span>}
+                                      {i > 0 && <span className="text-stone-400 text-xs mr-1">Alt:</span>}
                                       {p}
                                     </div>
                                   ))}
@@ -1797,7 +1972,7 @@ function App() {
                           <TableRow>
                             <TableCell
                               colSpan={6}
-                              className="text-center text-slate-500"
+                              className="text-center text-stone-500"
                             >
                               No clients found.
                             </TableCell>
@@ -1823,17 +1998,17 @@ function App() {
                 </DialogHeader>
                 {removeClientConfirm && (
                   <div className="space-y-4 pt-1">
-                    <div className="rounded-xl bg-slate-50 divide-y divide-slate-200 overflow-hidden text-sm">
+                    <div className="rounded-xl bg-stone-50 divide-y divide-stone-200 overflow-hidden text-sm">
                       <div className="flex justify-between px-4 py-2.5">
-                        <span className="text-slate-500">Client</span>
+                        <span className="text-stone-500">Client</span>
                         <span className="font-semibold">{removeClientConfirm.clientName}</span>
                       </div>
                       <div className="flex justify-between px-4 py-2.5">
-                        <span className="text-slate-500">Group</span>
+                        <span className="text-stone-500">Group</span>
                         <span className="font-semibold">{removeClientConfirm.groupName}</span>
                       </div>
                     </div>
-                    <p className="text-sm text-slate-500">
+                    <p className="text-sm text-stone-500">
                       This will remove the client from the group. Existing payment records will not be deleted.
                     </p>
                     <div className="flex gap-2">
@@ -1872,27 +2047,27 @@ function App() {
                 </DialogHeader>
                 {deleteGroupConfirm && (
                   <div className="space-y-4 pt-1">
-                    <div className="rounded-xl bg-slate-50 divide-y divide-slate-200 overflow-hidden text-sm">
+                    <div className="rounded-xl bg-stone-50 divide-y divide-stone-200 overflow-hidden text-sm">
                       {deleteGroupConfirm.groupNumber && (
                         <div className="flex justify-between px-4 py-2.5">
-                          <span className="text-slate-500">Group Number</span>
+                          <span className="text-stone-500">Group Number</span>
                           <span className="font-mono font-bold text-blue-700">#{deleteGroupConfirm.groupNumber}</span>
                         </div>
                       )}
                       <div className="flex justify-between px-4 py-2.5">
-                        <span className="text-slate-500">Group Name</span>
+                        <span className="text-stone-500">Group Name</span>
                         <span className="font-semibold">{deleteGroupConfirm.name}</span>
                       </div>
                       <div className="flex justify-between px-4 py-2.5">
-                        <span className="text-slate-500">Monthly Amount</span>
+                        <span className="text-stone-500">Monthly Amount</span>
                         <span className="font-semibold">{formatCurrency(deleteGroupConfirm.monthlyAmount)}</span>
                       </div>
                       <div className="flex justify-between px-4 py-2.5">
-                        <span className="text-slate-500">Duration</span>
+                        <span className="text-stone-500">Duration</span>
                         <span className="font-semibold">{deleteGroupConfirm.durationMonths} months</span>
                       </div>
                       <div className="flex justify-between px-4 py-2.5">
-                        <span className="text-slate-500">Members</span>
+                        <span className="text-stone-500">Members</span>
                         <span className="font-semibold">{(deleteGroupConfirm.memberIds || []).length}</span>
                       </div>
                     </div>
@@ -2009,7 +2184,7 @@ function App() {
                     <div>
                       <Label>
                         Group Number{" "}
-                        <span className="text-xs font-normal text-slate-400">(unique ID, e.g. 10001)</span>
+                        <span className="text-xs font-normal text-stone-400">(unique ID, e.g. 10001)</span>
                       </Label>
                       <div className="flex gap-2">
                         <Input
@@ -2145,7 +2320,7 @@ function App() {
                       </Select>
                     </div>
                     <div className="relative">
-                      <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                      <Search className="absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
                       <Input
                         className="pl-9"
                         placeholder="Search client by name or code…"
@@ -2181,14 +2356,14 @@ function App() {
                               <p className="text-sm font-medium">
                                 {client.name}
                               </p>
-                              <p className="text-xs text-slate-500">
+                              <p className="text-xs text-stone-500">
                                 {client.clientCode} • {client.phone}
                               </p>
                             </div>
                           </div>
                         ))
                       ) : (
-                        <p className="text-sm text-slate-500">
+                        <p className="text-sm text-stone-500">
                           Add clients first.
                         </p>
                       )}
@@ -2214,7 +2389,7 @@ function App() {
                     </CardDescription>
                   </div>
                   <div className="relative w-full md:w-72">
-                    <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                    <Search className="absolute left-3 top-3 h-4 w-4 text-stone-400" />
                     <Input
                       className="pl-9"
                       placeholder="Search group name"
@@ -2307,14 +2482,14 @@ function App() {
                           </div>
                         </div>
                         <div className="mt-4">
-                          <p className="mb-2 text-sm font-medium text-slate-700">Assigned Clients</p>
+                          <p className="mb-2 text-sm font-medium text-stone-700">Assigned Clients</p>
                           {members.length === 0 ? (
-                            <p className="text-sm text-slate-400 py-3">No clients assigned yet.</p>
+                            <p className="text-sm text-stone-400 py-3">No clients assigned yet.</p>
                           ) : (
                             <div className="overflow-x-auto rounded-xl border">
                               <Table>
                                 <TableHeader>
-                                  <TableRow className="bg-slate-50">
+                                  <TableRow className="bg-stone-50">
                                     <TableHead className="w-16 text-xs">Ticket No.</TableHead>
                                     <TableHead className="text-xs">Client Name</TableHead>
                                     <TableHead className="text-xs">Phone</TableHead>
@@ -2338,13 +2513,13 @@ function App() {
                                         className={isGrpDragOver ? "bg-blue-50 border-t-2 border-blue-400" : ""}
                                       >
                                         <TableCell className="w-12 text-center select-none cursor-grab active:cursor-grabbing">
-                                          <div className="flex items-center justify-center gap-0.5 text-slate-400">
+                                          <div className="flex items-center justify-center gap-0.5 text-stone-400">
                                             <GripVertical className="h-3 w-3" />
-                                            <span className="font-mono text-sm font-semibold text-slate-600">{mIdx + 1}</span>
+                                            <span className="font-mono text-sm font-semibold text-stone-600">{mIdx + 1}</span>
                                           </div>
                                         </TableCell>
                                         <TableCell className="font-medium text-sm">{member.name}</TableCell>
-                                        <TableCell className="text-sm text-slate-500">{(member.phones?.[0] || member.phone || "—")}</TableCell>
+                                        <TableCell className="text-sm text-stone-500">{(member.phones?.[0] || member.phone || "—")}</TableCell>
                                         <TableCell>
                                           <div className="flex flex-col gap-1">
                                             {clientDocs.map((doc) => (
@@ -2400,7 +2575,7 @@ function App() {
                                               title="Remove from group"
                                               onClick={() => setRemoveClientConfirm({ groupId: group._id, groupName: group.name, clientId: member._id, clientName: member.name })}
                                             >
-                                              <X className="h-4 w-4 text-slate-300 hover:text-red-500 transition-colors" />
+                                              <X className="h-4 w-4 text-stone-300 hover:text-red-500 transition-colors" />
                                             </button>
                                           </TableCell>
                                         )}
@@ -2416,7 +2591,7 @@ function App() {
                         {/* Group Reference Documents */}
                         <div className="mt-4 border-t pt-4">
                           <div className="flex items-center justify-between mb-2">
-                            <p className="text-sm font-medium text-slate-700">Group Documents</p>
+                            <p className="text-sm font-medium text-stone-700">Group Documents</p>
                             {isSuperAdmin && (
                               <label className="flex cursor-pointer items-center gap-1 text-xs text-blue-500 hover:underline">
                                 <Plus className="h-3 w-3" />
@@ -2439,11 +2614,11 @@ function App() {
                             )}
                           </div>
                           {(group.groupDocs || []).length === 0 ? (
-                            <p className="text-xs text-slate-400">No documents uploaded yet.</p>
+                            <p className="text-xs text-stone-400">No documents uploaded yet.</p>
                           ) : (
                             <div className="flex flex-wrap gap-2">
                               {(group.groupDocs || []).map((doc) => (
-                                <div key={doc._id} className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                                <div key={doc._id} className="flex items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5">
                                   <a
                                     href={`http://localhost:5000/uploads/${doc.filename}`}
                                     target="_blank"
@@ -2474,7 +2649,7 @@ function App() {
                     );
                   })}
                   {filteredGroups.length === 0 && (
-                    <div className="rounded-2xl border border-dashed p-10 text-center text-slate-500">
+                    <div className="rounded-2xl border border-dashed p-10 text-center text-stone-500">
                       No groups found.
                     </div>
                   )}
@@ -2497,9 +2672,9 @@ function App() {
                   const changed = (field) => snap && String(snap[field] || "") !== String(paymentForm[field] || "");
                   const Row = ({ label, before, after, highlight }) => (
                     <div className={`flex justify-between px-4 py-2.5 ${highlight ? "bg-amber-50" : ""}`}>
-                      <span className="text-slate-500 shrink-0">{label}</span>
+                      <span className="text-stone-500 shrink-0">{label}</span>
                       <div className="flex items-center gap-2 text-right">
-                        {snap && highlight && <span className="text-xs line-through text-slate-400">{before}</span>}
+                        {snap && highlight && <span className="text-xs line-through text-stone-400">{before}</span>}
                         <span className={`font-medium ${highlight ? "text-amber-700 font-semibold" : ""}`}>{after}</span>
                       </div>
                     </div>
@@ -2511,7 +2686,7 @@ function App() {
                           Changed fields are highlighted with the old value crossed out.
                         </p>
                       )}
-                      <div className="rounded-xl bg-slate-50 divide-y divide-slate-200 overflow-hidden text-sm">
+                      <div className="rounded-xl bg-stone-50 divide-y divide-stone-200 overflow-hidden text-sm">
                         <Row label="Client" after={cli?.name || "—"} />
                         <Row label="Group" after={grp?.name || "—"} />
                         <Row label="Installment" after={`${paymentForm.month} ${paymentForm.year}`} />
@@ -2803,7 +2978,7 @@ function App() {
                     if (existingPayment && !isSuperAdmin) {
                       return (
                         <div className="space-y-2">
-                          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                          <div className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-600">
                             <span className="font-semibold">Payment already recorded</span> for this installment. Only super admin can edit existing payments.
                           </div>
                           {isPartial && canDo("payments","record") && (
@@ -2867,7 +3042,7 @@ function App() {
                     if (!g) return null;
                     return (
                       <div className="flex items-center gap-2 flex-wrap mt-1">
-                        <span className="text-base font-semibold text-slate-800">{g.name}</span>
+                        <span className="text-base font-semibold text-stone-800">{g.name}</span>
                         {g.groupNumber && (
                           <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-mono font-bold text-blue-700 border border-blue-200">
                             #{g.groupNumber}
@@ -2934,7 +3109,7 @@ function App() {
                                 className={isDragOver ? "bg-blue-50 border-t-2 border-blue-400" : ""}
                               >
                                 <TableCell className="w-12 text-center select-none cursor-grab active:cursor-grabbing">
-                                  <div className="flex items-center justify-center gap-0.5 text-slate-400">
+                                  <div className="flex items-center justify-center gap-0.5 text-stone-400">
                                     <GripVertical className="h-3 w-3" />
                                     <span className="text-xs font-medium">{memberIdx + 1}</span>
                                   </div>
@@ -2990,7 +3165,7 @@ function App() {
                                           )}
                                           {isExpanded && (
                                             <>
-                                              <span className="text-[10px] text-slate-500 font-medium leading-tight whitespace-nowrap">
+                                              <span className="text-[10px] text-stone-500 font-medium leading-tight whitespace-nowrap">
                                                 {formatCurrency(totalCellPaid)}
                                               </span>
                                               {isPartial && (
@@ -3032,7 +3207,7 @@ function App() {
                                                           remark: pmt.remark || "",
                                                         }));
                                                       }}
-                                                      className="text-[9px] text-slate-400 hover:text-amber-600 leading-tight"
+                                                      className="text-[9px] text-stone-400 hover:text-amber-600 leading-tight"
                                                     >
                                                       <Pencil className="h-2.5 w-2.5" />
                                                     </button>
@@ -3043,7 +3218,7 @@ function App() {
                                           )}
                                         </div>
                                       ) : (
-                                        <div className="mx-auto h-4 w-4 mt-0.5 rounded-sm border-2 border-slate-200 bg-slate-50" />
+                                        <div className="mx-auto h-4 w-4 mt-0.5 rounded-sm border-2 border-stone-200 bg-stone-50" />
                                       )}
                                     </TableCell>
                                   );
@@ -3052,7 +3227,7 @@ function App() {
                             )})
                           ) : (
                             <TableRow>
-                              <TableCell colSpan={13} className="text-center text-slate-500">
+                              <TableCell colSpan={13} className="text-center text-stone-500">
                                 No clients assigned to this group yet.
                               </TableCell>
                             </TableRow>
@@ -3062,7 +3237,7 @@ function App() {
                     </div>
                     );
                   })() : (
-                    <div className="flex h-[1000px] flex-col items-center justify-center rounded-2xl border border-dashed text-slate-400">
+                    <div className="flex h-[1000px] flex-col items-center justify-center rounded-2xl border border-dashed text-stone-400">
                       <CalendarDays className="h-12 w-12 mb-4 opacity-50" />
                       <p>Select a group to display tracking matrix.</p>
                     </div>
@@ -3086,7 +3261,7 @@ function App() {
                   Clear
                 </Button>
               )}
-              <span className="text-sm text-slate-500">
+              <span className="text-sm text-stone-500">
                 {data.groups.filter((g) =>
                   g.name.toLowerCase().includes(reportSearch.toLowerCase())
                 ).length}{" "}
@@ -3100,7 +3275,7 @@ function App() {
                 <DialogHeader>
                   <DialogTitle>Delete Document?</DialogTitle>
                 </DialogHeader>
-                <p className="text-sm text-slate-600">
+                <p className="text-sm text-stone-600">
                   Are you sure you want to delete{" "}
                   <span className="font-semibold">{deleteDocConfirm?.docName}</span>?
                   This cannot be undone.
@@ -3178,7 +3353,7 @@ function App() {
                           placeholder="15000"
                         />
                         {calcPayable !== null && (
-                          <p className="mt-1 text-xs text-slate-500">
+                          <p className="mt-1 text-xs text-stone-500">
                             → Payable Amount = {formatCurrency(calcPayable)}
                           </p>
                         )}
@@ -3194,18 +3369,18 @@ function App() {
                           placeholder="650000"
                         />
                         {calcDividend !== null && (
-                          <p className="mt-1 text-xs text-slate-500">
+                          <p className="mt-1 text-xs text-stone-500">
                             → Dividend per member = {formatCurrency(calcDividend)}
                           </p>
                         )}
                       </div>
-                      <div className="rounded-xl bg-slate-50 p-3 text-sm">
+                      <div className="rounded-xl bg-stone-50 p-3 text-sm">
                         <p className="font-medium">
                           Net Monthly ={" "}
                           {formatCurrency(base - divNum)} per member
                         </p>
                         {N > 0 && (
-                          <p className="mt-0.5 text-xs text-slate-400">
+                          <p className="mt-0.5 text-xs text-stone-400">
                             {N} members × {formatCurrency(base)} base −{" "}
                             {formatCurrency(divNum)} dividend
                           </p>
@@ -3237,7 +3412,7 @@ function App() {
             </Dialog>
 
             {data.groups.length === 0 && (
-              <div className="rounded-2xl border border-dashed p-10 text-center text-slate-500">
+              <div className="rounded-2xl border border-dashed p-10 text-center text-stone-500">
                 No groups created yet.
               </div>
             )}
@@ -3344,7 +3519,7 @@ function App() {
                             {scheduleRows.map((row) => (
                               <TableRow
                                 key={row.installmentNo}
-                                className={row.inst ? "" : "text-slate-400"}
+                                className={row.inst ? "" : "text-stone-400"}
                               >
                                 <TableCell className="font-medium">
                                   {row.installmentNo}
@@ -3445,7 +3620,7 @@ function App() {
                               </TableRow>
                             ))}
                             {filledRows.length > 0 && (
-                              <TableRow className="bg-slate-50 font-semibold">
+                              <TableRow className="bg-stone-50 font-semibold">
                                 <TableCell>TOTAL</TableCell>
                                 <TableCell>{formatCurrency(totalMonthly)}</TableCell>
                                 <TableCell>{formatCurrency(totalDividend)}</TableCell>
@@ -3462,7 +3637,7 @@ function App() {
                       {filledRows.length > 0 && (
                         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
                           <div className="rounded-xl bg-green-50 p-3 text-center">
-                            <p className="text-xs text-slate-500">
+                            <p className="text-xs text-stone-500">
                               Total Profit (Dividends)
                             </p>
                             <p className="text-lg font-semibold text-green-700">
@@ -3470,7 +3645,7 @@ function App() {
                             </p>
                           </div>
                           <div className="rounded-xl bg-blue-50 p-3 text-center">
-                            <p className="text-xs text-slate-500">
+                            <p className="text-xs text-stone-500">
                               Per Month Avg Payable
                             </p>
                             <p className="text-lg font-semibold text-blue-700">
@@ -3478,7 +3653,7 @@ function App() {
                             </p>
                           </div>
                           <div className="rounded-xl bg-purple-50 p-3 text-center">
-                            <p className="text-xs text-slate-500">
+                            <p className="text-xs text-stone-500">
                               Per Month Avg Dividend
                             </p>
                             <p className="text-lg font-semibold text-purple-700">
@@ -3567,7 +3742,7 @@ function App() {
                               <TableRow>
                                 <TableCell
                                   colSpan={6}
-                                  className="text-center text-slate-500"
+                                  className="text-center text-stone-500"
                                 >
                                   No members in this group yet.
                                 </TableCell>
@@ -3583,6 +3758,7 @@ function App() {
             })}
           </TabsContent>
         </Tabs>
+        </main>
       </div>
     </div>
   );

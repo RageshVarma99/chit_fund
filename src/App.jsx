@@ -91,6 +91,7 @@ import {
   addUser,
   updateUserApi,
   deleteUserApi,
+  updateMemberTicket,
   API,
 } from "@/lib/db";
 
@@ -173,6 +174,80 @@ function formatCurrency(value) {
     currency: "INR",
     maximumFractionDigits: 0,
   }).format(Number(value || 0));
+}
+
+// ── Tickets ──────────────────────────────────────────────────────────────
+// A group holds one entry per ticket: { _id, clientId, ticketNo }. The same
+// client can hold several tickets (in one group or across groups), so payments,
+// client documents and winners point at the entry, not at the client.
+function getGroupMembers(group) {
+  if (!group) return [];
+  if (Array.isArray(group.members) && group.members.length > 0) return group.members;
+  // Data saved before tickets existed: one entry per client, no ticket number yet.
+  return (group.memberIds || []).map((clientId, i) => ({ _id: `legacy-${i}-${clientId}`, clientId, ticketNo: "" }));
+}
+
+// Ticket entries with their client attached and S No (row order, starting at 1).
+function resolveMembers(group, clients) {
+  return getGroupMembers(group)
+    .map((m) => ({ ...m, client: clients.find((c) => c._id === m.clientId) }))
+    .filter((m) => m.client)
+    .map((m, idx) => ({ ...m, sNo: idx + 1 }));
+}
+
+// Ticket entry a payment belongs to (older payments only recorded the client).
+function paymentMemberId(payment, group) {
+  if (payment.memberId) return payment.memberId;
+  return getGroupMembers(group).find((m) => m.clientId === payment.clientId)?._id || null;
+}
+
+// Short label that tells two tickets of the same client apart.
+function ticketLabel(member) {
+  return member.ticketNo ? `Ticket ${member.ticketNo}` : `S No ${member.sNo}`;
+}
+
+function joinName(firstName, lastName) {
+  return [firstName, lastName].map((v) => (v || "").trim()).filter(Boolean).join(" ");
+}
+
+// Receipts print the first name only; clients saved before the split fall back to the full name.
+function clientFirstName(client) {
+  return (client?.firstName || client?.name || "").trim();
+}
+
+// Inline ticket number editor: saves on Enter or when the field loses focus, Esc cancels.
+function TicketInput({ value, onSave }) {
+  const [draft, setDraft] = useState(value || "");
+  const [saving, setSaving] = useState(false);
+  const commit = async () => {
+    const next = draft.trim();
+    if (next === (value || "")) { setDraft(next); return; }
+    setSaving(true);
+    const ok = await onSave(next);
+    setSaving(false);
+    if (!ok) setDraft(value || "");
+  };
+  return (
+    <Input
+      value={draft}
+      disabled={saving}
+      placeholder="Add"
+      aria-label="Ticket No"
+      draggable={false}
+      onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") {
+          const el = e.currentTarget;
+          setDraft(value || "");
+          setTimeout(() => el.blur(), 0);
+        }
+      }}
+      className="h-8 w-24 font-mono text-sm"
+    />
+  );
 }
 
 function numberToWords(n) {
@@ -296,7 +371,7 @@ async function downloadReceipt({ payment, client, group, ticketNo, chitDueNo }) 
     };
 
     // ── Customer name ──
-    field("Customer Name Mr/Mrs", client.name, L, R - L);
+    field("Customer Name Mr/Mrs", clientFirstName(client), L, R - L);
     y += 5.5;
 
     // ── Group / Chit / Ticket / Due ──
@@ -346,7 +421,8 @@ async function downloadReceipt({ payment, client, group, ticketNo, chitDueNo }) 
     pdf.setDrawColor(...G); dot();
     pdf.line(L, y, R, y);
 
-    pdf.save(`Receipt_${client.name}_${payment.month}_${payment.year}.pdf`);
+    const ticketPart = ticketNo && ticketNo !== "—" ? `_Ticket-${ticketNo}` : "";
+    pdf.save(`Receipt_${clientFirstName(client)}${ticketPart}_${payment.month}_${payment.year}.pdf`);
   } catch (err) {
     console.error("Receipt download failed:", err);
     alert("Could not generate PDF: " + err.message);
@@ -355,7 +431,7 @@ async function downloadReceipt({ payment, client, group, ticketNo, chitDueNo }) 
 
 const DEFAULT_PERMISSIONS = {
   clients:  { view: false, create: false, edit: false, delete: false },
-  groups:   { view: false, create: false, edit: false, delete: false, manageMembers: false },
+  groups:   { view: false, create: false, edit: false, delete: false, manageMembers: false, editTicket: false },
   payments: { view: false, record: false },
   reports:  { view: false, editSchedule: false, uploadDocs: false },
 };
@@ -395,7 +471,8 @@ function App() {
 
   const [clientForm, setClientForm] = useState({
     clientCode: "",
-    name: "",
+    firstName: "",
+    lastName: "",
     phones: [""],
     email: "",
     address: "",
@@ -436,13 +513,14 @@ function App() {
   const [deleteDocConfirm, setDeleteDocConfirm] = useState(null); // { installmentId, docId, docName }
   const [editingSlot, setEditingSlot] = useState(null);
   const [instEditForm, setInstEditForm] = useState({
-    winnerId: "__none__",
+    winnerMemberId: "__none__",
     dividend: "",
     payableAmount: "",
   });
   const [paymentForm, setPaymentForm] = useState({
     groupId: "",
     clientId: "",
+    memberId: "", // ticket entry in the group
     month: "January",
     year: String(currentYear),
     amount: "",
@@ -472,11 +550,12 @@ function App() {
 
   // Auto-fill form when an existing payment is detected for selected group+client+installment
   useEffect(() => {
-    if (!paymentForm.groupId || !paymentForm.clientId || !paymentForm.month || !paymentForm.year) return;
+    if (!paymentForm.groupId || !paymentForm.memberId || !paymentForm.month || !paymentForm.year) return;
+    const group = data.groups.find((g) => g._id === paymentForm.groupId);
     const existing = data.payments.find(
       (p) =>
         p.groupId === paymentForm.groupId &&
-        p.clientId === paymentForm.clientId &&
+        paymentMemberId(p, group) === paymentForm.memberId &&
         p.month === paymentForm.month &&
         Number(p.year) === Number(paymentForm.year)
     );
@@ -491,16 +570,16 @@ function App() {
       }));
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paymentForm.groupId, paymentForm.clientId, paymentForm.month, paymentForm.year]);
+  }, [paymentForm.groupId, paymentForm.memberId, paymentForm.month, paymentForm.year]);
 
   // Auto-select next unpaid installment when client is selected/changed
   useEffect(() => {
-    if (!paymentForm.groupId || !paymentForm.clientId) return;
+    if (!paymentForm.groupId || !paymentForm.memberId) return;
     const group = data.groups.find(g => g._id === paymentForm.groupId);
     if (!group) return;
     const timeline = getGroupTimeline(group);
     const clientPayments = data.payments.filter(
-      p => p.groupId === paymentForm.groupId && p.clientId === paymentForm.clientId
+      p => p.groupId === paymentForm.groupId && paymentMemberId(p, group) === paymentForm.memberId
     );
     const nextUnpaid = timeline.find(slot =>
       !clientPayments.some(p => p.month === slot.month && Number(p.year) === slot.year)
@@ -509,13 +588,13 @@ function App() {
       setPaymentForm(prev => ({ ...prev, month: nextUnpaid.month, year: String(nextUnpaid.year) }));
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paymentForm.clientId, paymentForm.groupId]);
+  }, [paymentForm.memberId, paymentForm.groupId]);
 
   // Reset to "update" mode and clear any targeted payment when the selected slot changes
   useEffect(() => {
     setPaymentAddMode("update");
     setEditTargetPaymentId(null);
-  }, [paymentForm.clientId, paymentForm.groupId, paymentForm.month, paymentForm.year]);
+  }, [paymentForm.memberId, paymentForm.groupId, paymentForm.month, paymentForm.year]);
 
   const filteredClients = useMemo(() => {
     const q = searchClient.toLowerCase();
@@ -540,7 +619,7 @@ function App() {
         sum +
         Number(g.monthlyAmount || 0) *
           Number(g.durationMonths || 0) *
-          (g.memberIds || []).length,
+          getGroupMembers(g).length,
       0,
     );
     const totalCollected = data.payments
@@ -569,9 +648,9 @@ function App() {
 
     const groupStats = data.groups.map((g) => ({
       ...g,
-      memberCount: (g.memberIds || []).length,
+      memberCount: getGroupMembers(g).length,
       paidCount: data.payments.filter((p) => p.groupId === g._id).length,
-      expectedCount: (g.memberIds || []).length * Number(g.durationMonths || 0),
+      expectedCount: getGroupMembers(g).length * Number(g.durationMonths || 0),
     }));
 
     return {
@@ -590,8 +669,8 @@ function App() {
 
   const handleAddClient = async () => {
     const filledPhones = clientForm.phones.filter((p) => p.trim() !== "");
-    if (!clientForm.clientCode || !clientForm.name || filledPhones.length === 0) {
-      alert("Client Code, Name, and at least one phone number are required.");
+    if (!clientForm.clientCode || !clientForm.firstName.trim() || filledPhones.length === 0) {
+      alert("Client Code, First Name, and at least one phone number are required.");
       return;
     }
     const invalid = filledPhones.find((p) => !/^\d{10}$/.test(p));
@@ -601,7 +680,13 @@ function App() {
     }
 
     try {
-      const newClient = await addClient({ ...clientForm, phones: filledPhones });
+      const newClient = await addClient({
+        ...clientForm,
+        firstName: clientForm.firstName.trim(),
+        lastName: clientForm.lastName.trim(),
+        name: joinName(clientForm.firstName, clientForm.lastName),
+        phones: filledPhones,
+      });
 
       setData((prev) => ({
         ...prev,
@@ -610,7 +695,8 @@ function App() {
 
       setClientForm({
         clientCode: "",
-        name: "",
+        firstName: "",
+        lastName: "",
         phones: [""],
         email: "",
         address: "",
@@ -667,11 +753,20 @@ function App() {
 
     try {
       const group = data.groups.find((g) => g._id === selectedGroupId);
-      const newMemberIds = Array.from(
-        new Set([...(group.memberIds || []), ...selectedClientIds]),
+      const current = getGroupMembers(group);
+      const repeats = data.clients.filter(
+        (c) => selectedClientIds.includes(c._id) && current.some((m) => m.clientId === c._id)
       );
+      if (repeats.length > 0) {
+        const names = repeats.map((c) => c.name).join(", ");
+        const many = repeats.length > 1;
+        if (!window.confirm(`${names} already ${many ? "have" : "has"} a ticket in this group.\n\nAdd another ticket for ${many ? "them" : "this client"}?`)) return;
+      }
 
-      const updatedGroup = await updateGroupMembers(selectedGroupId, newMemberIds);
+      const updatedGroup = await updateGroupMembers(selectedGroupId, [
+        ...current,
+        ...selectedClientIds.map((clientId) => ({ clientId, ticketNo: "" })),
+      ]);
 
       setData((prev) => ({
         ...prev,
@@ -686,12 +781,12 @@ function App() {
     }
   };
 
-  const handleRemoveClientFromGroup = async (groupId, clientId) => {
+  const handleRemoveClientFromGroup = async (groupId, memberId) => {
     try {
       const group = data.groups.find((g) => g._id === groupId);
-      const newMemberIds = (group.memberIds || []).filter(id => id !== clientId);
+      const newMembers = getGroupMembers(group).filter((m) => m._id !== memberId);
 
-      const updatedGroup = await updateGroupMembers(groupId, newMemberIds);
+      const updatedGroup = await updateGroupMembers(groupId, newMembers);
 
       setData((prev) => ({
         ...prev,
@@ -706,7 +801,7 @@ function App() {
   };
 
   const recordPayment = async (existing) => {
-    if (!paymentForm.groupId || !paymentForm.clientId || !paymentForm.amount || !paymentForm.month) return;
+    if (!paymentForm.groupId || !paymentForm.memberId || !paymentForm.amount || !paymentForm.month) return;
     try {
       const payload = { ...paymentForm, amount: Number(paymentForm.amount), year: Number(paymentForm.year) };
       if (existing) {
@@ -743,6 +838,10 @@ function App() {
   };
 
   const handleSaveEditClient = async () => {
+    if (!editClientForm.firstName.trim()) {
+      alert("First Name is required.");
+      return;
+    }
     const filledPhones = (editClientForm.phones || []).filter((p) => p.trim() !== "");
     const invalid = filledPhones.find((p) => !/^\d{10}$/.test(p));
     if (invalid) {
@@ -750,7 +849,13 @@ function App() {
       return;
     }
     try {
-      const updated = await updateClient(editClientDialog._id, { ...editClientForm, phones: filledPhones });
+      const updated = await updateClient(editClientDialog._id, {
+        ...editClientForm,
+        firstName: editClientForm.firstName.trim(),
+        lastName: editClientForm.lastName.trim(),
+        name: joinName(editClientForm.firstName, editClientForm.lastName),
+        phones: filledPhones,
+      });
       setData((prev) => ({ ...prev, clients: prev.clients.map((c) => c._id === updated._id ? updated : c) }));
       setEditClientDialog(null);
     } catch (err) {
@@ -812,12 +917,15 @@ function App() {
 
   const handleSaveInstallment = async () => {
     if (!editingSlot) return;
+    const winnerGroup = data.groups.find((g) => g._id === editingSlot.groupId);
+    const winner = getGroupMembers(winnerGroup).find((m) => m._id === instEditForm.winnerMemberId);
     const payload = {
       groupId: editingSlot.groupId,
       installmentNo: editingSlot.installmentNo,
       month: editingSlot.month,
       year: editingSlot.year,
-      winnerId: instEditForm.winnerId === "__none__" ? "" : instEditForm.winnerId,
+      winnerMemberId: winner ? winner._id : "",
+      winnerId: winner ? winner.clientId : "",
       dividend: Number(instEditForm.dividend) || 0,
       payableAmount: Number(instEditForm.payableAmount) || 0,
     };
@@ -876,27 +984,29 @@ function App() {
     if (editTargetPaymentId) {
       return data.payments.find((p) => p._id === editTargetPaymentId) || null;
     }
-    if (!paymentForm.groupId || !paymentForm.clientId || !paymentForm.month || !paymentForm.year) return null;
+    if (!paymentForm.groupId || !paymentForm.memberId || !paymentForm.month || !paymentForm.year) return null;
+    const group = data.groups.find((g) => g._id === paymentForm.groupId);
     return data.payments.find(
       (p) =>
         p.groupId === paymentForm.groupId &&
-        p.clientId === paymentForm.clientId &&
+        paymentMemberId(p, group) === paymentForm.memberId &&
         p.month === paymentForm.month &&
         Number(p.year) === Number(paymentForm.year)
     ) || null;
-  }, [data.payments, editTargetPaymentId, paymentForm.groupId, paymentForm.clientId, paymentForm.month, paymentForm.year]);
+  }, [data.payments, data.groups, editTargetPaymentId, paymentForm.groupId, paymentForm.memberId, paymentForm.month, paymentForm.year]);
 
   // All payments recorded for the currently selected client + month slot
   const allSlotPayments = useMemo(() => {
-    if (!paymentForm.groupId || !paymentForm.clientId || !paymentForm.month || !paymentForm.year) return [];
+    if (!paymentForm.groupId || !paymentForm.memberId || !paymentForm.month || !paymentForm.year) return [];
+    const group = data.groups.find((g) => g._id === paymentForm.groupId);
     return data.payments.filter(
       (p) =>
         p.groupId === paymentForm.groupId &&
-        p.clientId === paymentForm.clientId &&
+        paymentMemberId(p, group) === paymentForm.memberId &&
         p.month === paymentForm.month &&
         Number(p.year) === Number(paymentForm.year)
     );
-  }, [data.payments, paymentForm.groupId, paymentForm.clientId, paymentForm.month, paymentForm.year]);
+  }, [data.payments, data.groups, paymentForm.groupId, paymentForm.memberId, paymentForm.month, paymentForm.year]);
 
   // Scheduled amount (monthlyAmount - dividend) for the selected installment slot
   const selectedSlotScheduled = useMemo(() => {
@@ -915,9 +1025,7 @@ function App() {
   const groupMembers = useMemo(() => {
     const group = data.groups.find((g) => g._id === paymentForm.groupId);
     if (!group) return [];
-    return (group.memberIds || [])
-      .map((id) => data.clients.find((c) => c._id === id))
-      .filter(Boolean);
+    return resolveMembers(group, data.clients);
   }, [data.clients, data.groups, paymentForm.groupId]);
 
   // ── Auth helpers ──────────────────────────────────────────────────────────
@@ -1007,6 +1115,49 @@ function App() {
   const draggedIdxRef = useRef(null);
   const [dragOverIdx, setDragOverIdx] = useState(null);
 
+  // Move a ticket row (indexes are positions in the visible list) and save the new order.
+  // S No follows the row order; ticket numbers and linked payments stay with their row.
+  const saveMemberOrder = async (group, fromIdx, dropIdx) => {
+    const order = resolveMembers(group, data.clients).map((m) => m._id);
+    const [moved] = order.splice(fromIdx, 1);
+    order.splice(dropIdx, 0, moved);
+    const all = getGroupMembers(group);
+    const reordered = [
+      ...order.map((id) => all.find((m) => m._id === id)),
+      ...all.filter((m) => !order.includes(m._id)), // entries whose client was deleted
+    ];
+    setData((prev) => ({
+      ...prev,
+      groups: prev.groups.map((g) => (g._id === group._id ? { ...g, members: reordered } : g)),
+    }));
+    try {
+      const updated = await updateGroupMembers(group._id, reordered);
+      setData((prev) => ({ ...prev, groups: prev.groups.map((g) => (g._id === group._id ? updated : g)) }));
+    } catch (err) {
+      alert("Failed to save order: " + err.message);
+    }
+  };
+
+  // Returns true when saved, so the inline editor can roll back on failure.
+  const handleSaveTicket = async (groupId, memberId, ticketNo) => {
+    const group = data.groups.find((g) => g._id === groupId);
+    const taken = ticketNo && getGroupMembers(group).some(
+      (m) => m._id !== memberId && (m.ticketNo || "").trim().toLowerCase() === ticketNo.toLowerCase()
+    );
+    if (taken) {
+      alert(`Ticket No "${ticketNo}" is already used in this group.`);
+      return false;
+    }
+    try {
+      const updated = await updateMemberTicket(groupId, memberId, ticketNo);
+      setData((prev) => ({ ...prev, groups: prev.groups.map((g) => (g._id === groupId ? updated : g)) }));
+      return true;
+    } catch (err) {
+      alert("Failed to save ticket number: " + err.message);
+      return false;
+    }
+  };
+
   const handleMemberDrop = async (dropIdx) => {
     const fromIdx = draggedIdxRef.current;
     setDragOverIdx(null);
@@ -1014,20 +1165,7 @@ function App() {
     if (fromIdx === null || fromIdx === dropIdx) return;
     const group = data.groups.find((g) => g._id === paymentForm.groupId);
     if (!group) return;
-    const newMemberIds = [...(group.memberIds || [])];
-    const [moved] = newMemberIds.splice(fromIdx, 1);
-    newMemberIds.splice(dropIdx, 0, moved);
-    setData((prev) => ({
-      ...prev,
-      groups: prev.groups.map((g) =>
-        g._id === paymentForm.groupId ? { ...g, memberIds: newMemberIds } : g
-      ),
-    }));
-    try {
-      await updateGroupMembers(paymentForm.groupId, newMemberIds);
-    } catch (err) {
-      alert("Failed to save order: " + err.message);
-    }
+    await saveMemberOrder(group, fromIdx, dropIdx);
   };
 
   // Drag state for Assigned Clients table in Group Management (scoped per group)
@@ -1039,18 +1177,7 @@ function App() {
     setGrpDragOver({ groupId: null, idx: null });
     grpDragRef.current = { groupId: null, fromIdx: null };
     if (!groupId || fromIdx === null || fromIdx === dropIdx) return;
-    const newMemberIds = [...(group.memberIds || [])];
-    const [moved] = newMemberIds.splice(fromIdx, 1);
-    newMemberIds.splice(dropIdx, 0, moved);
-    setData((prev) => ({
-      ...prev,
-      groups: prev.groups.map((g) => g._id === groupId ? { ...g, memberIds: newMemberIds } : g),
-    }));
-    try {
-      await updateGroupMembers(groupId, newMemberIds);
-    } catch (err) {
-      alert("Failed to save order: " + err.message);
-    }
+    await saveMemberOrder(group, fromIdx, dropIdx);
   };
 
   // ── Login screen ──────────────────────────────────────────────────────────
@@ -1334,7 +1461,7 @@ function App() {
                     <p className="text-sm font-semibold text-stone-700">Permissions</p>
                     {[
                       { key: "clients",  label: "Clients",  actions: ["view","create","edit","delete"] },
-                      { key: "groups",   label: "Groups",   actions: ["view","create","edit","delete","manageMembers"] },
+                      { key: "groups",   label: "Groups",   actions: ["view","create","edit","delete","manageMembers","editTicket"] },
                       { key: "payments", label: "Payments", actions: ["view","record"] },
                       { key: "reports",  label: "Reports",  actions: ["view","editSchedule","uploadDocs"] },
                     ].map(({ key, label, actions }) => (
@@ -1696,8 +1823,17 @@ function App() {
                       <Input value={editClientForm.clientCode} onChange={(e) => setEditClientForm({ ...editClientForm, clientCode: e.target.value })} />
                     </div>
                     <div>
-                      <Label>Name</Label>
-                      <Input value={editClientForm.name} onChange={(e) => setEditClientForm({ ...editClientForm, name: e.target.value })} />
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <Label>First Name <span className="text-red-500">*</span></Label>
+                          <Input value={editClientForm.firstName} onChange={(e) => setEditClientForm({ ...editClientForm, firstName: e.target.value })} />
+                        </div>
+                        <div>
+                          <Label>Last Name</Label>
+                          <Input value={editClientForm.lastName} onChange={(e) => setEditClientForm({ ...editClientForm, lastName: e.target.value })} />
+                        </div>
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">Receipts show the first name only.</p>
                     </div>
                     <div>
                       <div className="flex items-center justify-between mb-1">
@@ -1781,14 +1917,29 @@ function App() {
                     />
                   </div>
                   <div>
-                    <Label>Client Name</Label>
-                    <Input
-                      value={clientForm.name}
-                      onChange={(e) =>
-                        setClientForm({ ...clientForm, name: e.target.value })
-                      }
-                      placeholder="Enter full name"
-                    />
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <Label>First Name <span className="text-red-500">*</span></Label>
+                        <Input
+                          value={clientForm.firstName}
+                          onChange={(e) =>
+                            setClientForm({ ...clientForm, firstName: e.target.value })
+                          }
+                          placeholder="First name"
+                        />
+                      </div>
+                      <div>
+                        <Label>Last Name</Label>
+                        <Input
+                          value={clientForm.lastName}
+                          onChange={(e) =>
+                            setClientForm({ ...clientForm, lastName: e.target.value })
+                          }
+                          placeholder="Last name"
+                        />
+                      </div>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">Receipts show the first name only.</p>
                   </div>
                   <div>
                     <div className="flex items-center justify-between mb-1">
@@ -1944,7 +2095,8 @@ function App() {
                                       setEditClientDialog(client);
                                       setEditClientForm({
                                         clientCode: client.clientCode || "",
-                                        name: client.name || "",
+                                        firstName: client.firstName ?? client.name ?? "",
+                                        lastName: client.lastName ?? "",
                                         phones: client.phones?.length ? [...client.phones] : [client.phone || ""],
                                         email: client.email || "",
                                         address: client.address || "",
@@ -2004,6 +2156,10 @@ function App() {
                         <span className="font-semibold">{removeClientConfirm.clientName}</span>
                       </div>
                       <div className="flex justify-between px-4 py-2.5">
+                        <span className="text-stone-500">Ticket No</span>
+                        <span className="font-mono font-semibold">{removeClientConfirm.ticketNo}</span>
+                      </div>
+                      <div className="flex justify-between px-4 py-2.5">
                         <span className="text-stone-500">Group</span>
                         <span className="font-semibold">{removeClientConfirm.groupName}</span>
                       </div>
@@ -2023,9 +2179,9 @@ function App() {
                         variant="destructive"
                         className="flex-1 rounded-xl"
                         onClick={async () => {
-                          const { groupId, clientId } = removeClientConfirm;
+                          const { groupId, memberId } = removeClientConfirm;
                           setRemoveClientConfirm(null);
-                          await handleRemoveClientFromGroup(groupId, clientId);
+                          await handleRemoveClientFromGroup(groupId, memberId);
                         }}
                       >
                         Yes, Remove
@@ -2068,7 +2224,7 @@ function App() {
                       </div>
                       <div className="flex justify-between px-4 py-2.5">
                         <span className="text-stone-500">Members</span>
-                        <span className="font-semibold">{(deleteGroupConfirm.memberIds || []).length}</span>
+                        <span className="font-semibold">{getGroupMembers(deleteGroupConfirm).length}</span>
                       </div>
                     </div>
                     <p className="text-sm text-red-500 font-medium">
@@ -2357,7 +2513,16 @@ function App() {
                                 {client.name}
                               </p>
                               <p className="text-xs text-stone-500">
-                                {client.clientCode} • {client.phone}
+                                {client.clientCode} • {client.phones?.[0] || client.phone || "—"}
+                                {(() => {
+                                  const held = getGroupMembers(data.groups.find((g) => g._id === selectedGroupId))
+                                    .filter((m) => m.clientId === client._id).length;
+                                  return held > 0 ? (
+                                    <span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700">
+                                      In group · {held} ticket{held > 1 ? "s" : ""}
+                                    </span>
+                                  ) : null;
+                                })()}
                               </p>
                             </div>
                           </div>
@@ -2400,9 +2565,7 @@ function App() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   {filteredGroups.map((group) => {
-                    const members = (group.memberIds || [])
-                      .map((id) => data.clients.find((c) => c._id === id))
-                      .filter(Boolean);
+                    const members = resolveMembers(group, data.clients);
                     const groupCollected = data.payments
                       .filter((p) => p.groupId === group._id)
                       .reduce((sum, p) => sum + Number(p.amount || 0), 0);
@@ -2490,8 +2653,9 @@ function App() {
                               <Table>
                                 <TableHeader>
                                   <TableRow className="bg-stone-50">
-                                    <TableHead className="w-16 text-xs">Ticket No.</TableHead>
+                                    <TableHead className="w-16 text-xs">S No</TableHead>
                                     <TableHead className="text-xs">Client Name</TableHead>
+                                    <TableHead className="text-xs">Ticket No</TableHead>
                                     <TableHead className="text-xs">Phone</TableHead>
                                     <TableHead className="text-xs">Documents</TableHead>
                                     {canDo("groups","manageMembers") && <TableHead className="w-10 text-xs"></TableHead>}
@@ -2499,7 +2663,12 @@ function App() {
                                 </TableHeader>
                                 <TableBody>
                                   {members.map((member, mIdx) => {
-                                    const clientDocs = (group.clientDocs || []).filter((d) => d.clientId === member._id);
+                                    // Documents belong to the ticket; older ones (client only) show on the client's first ticket.
+                                    const clientDocs = (group.clientDocs || []).filter((d) =>
+                                      d.memberId
+                                        ? d.memberId === member._id
+                                        : d.clientId === member.clientId && members.find((x) => x.clientId === member.clientId)?._id === member._id
+                                    );
                                     const isGrpDragOver = grpDragOver.groupId === group._id && grpDragOver.idx === mIdx;
                                     return (
                                       <TableRow
@@ -2518,14 +2687,25 @@ function App() {
                                             <span className="font-mono text-sm font-semibold text-stone-600">{mIdx + 1}</span>
                                           </div>
                                         </TableCell>
-                                        <TableCell className="font-medium text-sm">{member.name}</TableCell>
-                                        <TableCell className="text-sm text-stone-500">{(member.phones?.[0] || member.phone || "—")}</TableCell>
+                                        <TableCell className="font-medium text-sm">{member.client.name}</TableCell>
+                                        <TableCell>
+                                          {canDo("groups","editTicket") ? (
+                                            <TicketInput
+                                              key={`${member._id}-${member.ticketNo}`}
+                                              value={member.ticketNo}
+                                              onSave={(t) => handleSaveTicket(group._id, member._id, t)}
+                                            />
+                                          ) : (
+                                            <span className="font-mono text-sm">{member.ticketNo || "—"}</span>
+                                          )}
+                                        </TableCell>
+                                        <TableCell className="text-sm text-stone-500">{(member.client.phones?.[0] || member.client.phone || "—")}</TableCell>
                                         <TableCell>
                                           <div className="flex flex-col gap-1">
                                             {clientDocs.map((doc) => (
                                               <div key={doc._id} className="flex items-center gap-1.5">
                                                 <a
-                                                  href={`http://localhost:5000/uploads/${doc.filename}`}
+                                                  href={`${API}/uploads/${doc.filename}`}
                                                   target="_blank"
                                                   rel="noopener noreferrer"
                                                   className="max-w-[140px] truncate text-xs text-blue-500 hover:underline"
@@ -2560,7 +2740,7 @@ function App() {
                                                     if (!files || files.length === 0) return;
                                                     const fd = new FormData();
                                                     Array.from(files).forEach((f) => fd.append("documents", f));
-                                                    const updated = await uploadGroupClientDocs(group._id, member._id, fd);
+                                                    const updated = await uploadGroupClientDocs(group._id, member, fd);
                                                     setData((prev) => ({ ...prev, groups: prev.groups.map((g) => g._id === group._id ? updated : g) }));
                                                     e.target.value = "";
                                                   }}
@@ -2573,7 +2753,7 @@ function App() {
                                           <TableCell className="text-center">
                                             <button
                                               title="Remove from group"
-                                              onClick={() => setRemoveClientConfirm({ groupId: group._id, groupName: group.name, clientId: member._id, clientName: member.name })}
+                                              onClick={() => setRemoveClientConfirm({ groupId: group._id, groupName: group.name, memberId: member._id, clientName: member.client.name, ticketNo: member.ticketNo || "—" })}
                                             >
                                               <X className="h-4 w-4 text-stone-300 hover:text-red-500 transition-colors" />
                                             </button>
@@ -2620,7 +2800,7 @@ function App() {
                               {(group.groupDocs || []).map((doc) => (
                                 <div key={doc._id} className="flex items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5">
                                   <a
-                                    href={`http://localhost:5000/uploads/${doc.filename}`}
+                                    href={`${API}/uploads/${doc.filename}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="max-w-[180px] truncate text-xs text-blue-600 hover:underline"
@@ -2668,6 +2848,7 @@ function App() {
                 {(() => {
                   const grp = data.groups.find((g) => g._id === paymentForm.groupId);
                   const cli = data.clients.find((c) => c._id === paymentForm.clientId);
+                  const ticket = groupMembers.find((m) => m._id === paymentForm.memberId);
                   const snap = existingPayment;
                   const changed = (field) => snap && String(snap[field] || "") !== String(paymentForm[field] || "");
                   const Row = ({ label, before, after, highlight }) => (
@@ -2688,6 +2869,7 @@ function App() {
                       )}
                       <div className="rounded-xl bg-stone-50 divide-y divide-stone-200 overflow-hidden text-sm">
                         <Row label="Client" after={cli?.name || "—"} />
+                        <Row label="Ticket No" after={ticket?.ticketNo || "—"} />
                         <Row label="Group" after={grp?.name || "—"} />
                         <Row label="Installment" after={`${paymentForm.month} ${paymentForm.year}`} />
                         <Row label="Amount"
@@ -2763,6 +2945,7 @@ function App() {
                           ...paymentForm,
                           groupId: value,
                           clientId: "",
+                          memberId: "",
                           month: firstMonth,
                           year: firstYear,
                         })
@@ -2796,20 +2979,21 @@ function App() {
                     })()}
                   </div>
                   <div>
-                    <Label>Client</Label>
+                    <Label>Client / Ticket</Label>
                     <Select
-                      value={paymentForm.clientId}
-                      onValueChange={(value) =>
-                        setPaymentForm({ ...paymentForm, clientId: value })
-                      }
+                      value={paymentForm.memberId}
+                      onValueChange={(value) => {
+                        const m = groupMembers.find((x) => x._id === value);
+                        setPaymentForm({ ...paymentForm, memberId: value, clientId: m?.clientId || "" });
+                      }}
                     >
                       <SelectTrigger>
-                        <SelectValue placeholder="Choose existing client" />
+                        <SelectValue placeholder="Choose client ticket" />
                       </SelectTrigger>
                       <SelectContent>
-                        {groupMembers.map((client) => (
-                          <SelectItem key={client._id} value={client._id}>
-                            {client.name}
+                        {groupMembers.map((m) => (
+                          <SelectItem key={m._id} value={m._id}>
+                            {m.client.name} · {ticketLabel(m)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -3006,8 +3190,8 @@ function App() {
                     disabled={!canDo("payments","record")}
                     onClick={() => {
                       if (!canDo("payments","record")) return;
-                      if (!paymentForm.groupId || !paymentForm.clientId || !paymentForm.amount || !paymentForm.month) {
-                        alert("Please fill in Group, Client, Installment Period, and Amount.");
+                      if (!paymentForm.groupId || !paymentForm.memberId || !paymentForm.amount || !paymentForm.month) {
+                        alert("Please fill in Group, Client / Ticket, Installment Period, and Amount.");
                         return;
                       }
                       if (["UPI", "Bank Transfer", "Cheque"].includes(paymentForm.mode) && !paymentForm.transactionId.trim()) {
@@ -3073,7 +3257,7 @@ function App() {
                       <Table>
                         <TableHeader>
                           <TableRow>
-                            <TableHead className="w-12 text-center text-xs">Ticket No.</TableHead>
+                            <TableHead className="w-12 text-center text-xs">S No</TableHead>
                             <TableHead
                               className="min-w-[150px] cursor-pointer select-none hover:text-blue-600 transition-colors"
                               title="Click to expand/collapse all"
@@ -3085,6 +3269,7 @@ function App() {
                             >
                               Client ⇅
                             </TableHead>
+                            <TableHead className="text-center text-xs whitespace-nowrap">Ticket No</TableHead>
                             {timeline.map((t, idx) => (
                               <TableHead key={idx} className="px-2 text-center text-xs whitespace-nowrap">
                                 {t.label}
@@ -3125,14 +3310,17 @@ function App() {
                                   }}
                                   title="Click to toggle payment amounts"
                                 >
-                                  {member.name}
+                                  {member.client.name}
+                                </TableCell>
+                                <TableCell className="whitespace-nowrap text-center font-mono text-sm">
+                                  {member.ticketNo || "—"}
                                 </TableCell>
                                 {timeline.map((t, idx) => {
                                   const cellPayments = data.payments
                                     .filter(
                                       (p) =>
                                         p.groupId === paymentForm.groupId &&
-                                        p.clientId === member._id &&
+                                        paymentMemberId(p, group) === member._id &&
                                         p.month === t.month &&
                                         p.year.toString() === t.year.toString()
                                     )
@@ -3180,9 +3368,9 @@ function App() {
                                                     title={`Receipt ${cellPayments.length > 1 ? pi + 1 : ""} — ${formatCurrency(pmt.amount)}`}
                                                     onClick={(e) => {
                                                       e.stopPropagation();
-                                                      const ticketNo = ((group?.memberIds || []).indexOf(member._id) + 1) || "—";
+                                                      const ticketNo = member.ticketNo || "—";
                                                       const chitDueNo = idx + 1;
-                                                      downloadReceipt({ payment: pmt, client: member, group, ticketNo, chitDueNo });
+                                                      downloadReceipt({ payment: pmt, client: member.client, group, ticketNo, chitDueNo });
                                                     }}
                                                   >
                                                     ↓ Receipt{cellPayments.length > 1 ? ` ${pi + 1}` : ""}
@@ -3197,7 +3385,8 @@ function App() {
                                                         setPaymentForm((prev) => ({
                                                           ...prev,
                                                           groupId: paymentForm.groupId,
-                                                          clientId: member._id,
+                                                          clientId: member.clientId,
+                                                          memberId: member._id,
                                                           month: t.month,
                                                           year: String(t.year),
                                                           amount: String(pmt.amount),
@@ -3227,7 +3416,7 @@ function App() {
                             )})
                           ) : (
                             <TableRow>
-                              <TableCell colSpan={13} className="text-center text-stone-500">
+                              <TableCell colSpan={timeline.length + 3} className="text-center text-stone-500">
                                 No clients assigned to this group yet.
                               </TableCell>
                             </TableRow>
@@ -3303,7 +3492,7 @@ function App() {
                 </DialogHeader>
                 {editingSlot && (() => {
                   const group = data.groups.find((g) => g._id === editingSlot.groupId);
-                  const N = group ? (group.memberIds || []).length : 0;
+                  const N = getGroupMembers(group).length;
                   const base = group ? Number(group.monthlyAmount) : 0;
                   const adminFee = group ? Number(group.adminFeeAmount || 0) : 0;
                   const isFirstInstallment = editingSlot.installmentNo === 1;
@@ -3316,17 +3505,15 @@ function App() {
                   const calcDividend = N > 0 && instEditForm.payableAmount
                     ? (N * base - effectiveAdminFee - payNum) / N
                     : null;
-                  const members = (group?.memberIds || [])
-                    .map((id) => data.clients.find((c) => c._id === id))
-                    .filter(Boolean);
+                  const members = resolveMembers(group, data.clients);
                   return (
                     <div className="space-y-4 pt-2">
                       <div>
                         <Label>Winner (Optional)</Label>
                         <Select
-                          value={instEditForm.winnerId}
+                          value={instEditForm.winnerMemberId}
                           onValueChange={(v) =>
-                            setInstEditForm({ ...instEditForm, winnerId: v })
+                            setInstEditForm({ ...instEditForm, winnerMemberId: v })
                           }
                         >
                           <SelectTrigger>
@@ -3334,9 +3521,9 @@ function App() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="__none__">— No winner yet —</SelectItem>
-                            {members.map((c) => (
-                              <SelectItem key={c._id} value={c._id}>
-                                {c.name}
+                            {members.map((m) => (
+                              <SelectItem key={m._id} value={m._id}>
+                                {m.client.name} · {ticketLabel(m)}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -3426,12 +3613,10 @@ function App() {
               const groupInstallments = data.installments.filter(
                 (i) => i.groupId === group._id
               );
-              const N = (group.memberIds || []).length;
+              const N = getGroupMembers(group).length;
               const base = Number(group.monthlyAmount);
               const adminFee = Number(group.adminFeeAmount || 0);
-              const members = (group.memberIds || [])
-                .map((id) => data.clients.find((c) => c._id === id))
-                .filter(Boolean);
+              const members = resolveMembers(group, data.clients);
 
               const scheduleRows = timeline.map((slot) => {
                 const inst = groupInstallments.find(
@@ -3440,11 +3625,14 @@ function App() {
                 const dividend = inst ? Number(inst.dividend) : null;
                 const payable = inst ? Number(inst.payableAmount) : null;
                 const monthlyNet = inst ? base - dividend : null;
-                const winner =
-                  inst?.winnerId && inst.winnerId !== "__none__"
-                    ? data.clients.find((c) => c._id === inst.winnerId)
-                    : null;
-                return { ...slot, inst, dividend, payable, monthlyNet, winner };
+                const legacyWinnerId = inst?.winnerId && inst.winnerId !== "__none__" ? inst.winnerId : null;
+                const winnerMember = inst
+                  ? members.find((m) => m._id === inst.winnerMemberId) ||
+                    (legacyWinnerId ? members.find((m) => m.clientId === legacyWinnerId) : null) ||
+                    null
+                  : null;
+                const winner = winnerMember?.client || (legacyWinnerId ? data.clients.find((c) => c._id === legacyWinnerId) : null);
+                return { ...slot, inst, dividend, payable, monthlyNet, winner, winnerMember };
               });
 
               const filledRows = scheduleRows.filter((r) => r.inst);
@@ -3490,6 +3678,7 @@ function App() {
                               ...prev,
                               groupId: group._id,
                               clientId: "",
+                              memberId: "",
                               month: firstMonth,
                               year: firstYear,
                             }));
@@ -3540,7 +3729,14 @@ function App() {
                                     : "—"}
                                 </TableCell>
                                 <TableCell>
-                                  {row.winner ? row.winner.name : "—"}
+                                  {row.winner ? (
+                                    <>
+                                      {row.winner.name}
+                                      {row.winnerMember?.ticketNo && (
+                                        <span className="ml-1 text-xs text-muted-foreground">(Ticket {row.winnerMember.ticketNo})</span>
+                                      )}
+                                    </>
+                                  ) : "—"}
                                 </TableCell>
                                 <TableCell className="min-w-[160px]">
                                   {row.inst ? (
@@ -3602,8 +3798,8 @@ function App() {
                                         ...row,
                                       });
                                       setInstEditForm({
-                                        winnerId:
-                                          row.inst?.winnerId || "__none__",
+                                        winnerMemberId:
+                                          row.winnerMember?._id || "__none__",
                                         dividend:
                                           row.inst?.dividend?.toString() || "",
                                         payableAmount:
@@ -3683,6 +3879,7 @@ function App() {
                           <TableHeader>
                             <TableRow>
                               <TableHead>Client</TableHead>
+                              <TableHead>Ticket No</TableHead>
                               <TableHead>Paid Months</TableHead>
                               <TableHead>Pending Months</TableHead>
                               <TableHead>Paid Amount</TableHead>
@@ -3694,7 +3891,7 @@ function App() {
                             {members.length > 0 ? (
                               members.map((member) => {
                                 const paid = groupPayments.filter(
-                                  (p) => p.clientId === member._id
+                                  (p) => paymentMemberId(p, group) === member._id
                                 );
                                 const paidCount = paid.length;
                                 const pendingCount = Math.max(
@@ -3710,8 +3907,9 @@ function App() {
                                 return (
                                   <TableRow key={member._id}>
                                     <TableCell className="font-medium">
-                                      {member.name}
+                                      {member.client.name}
                                     </TableCell>
+                                    <TableCell className="font-mono">{member.ticketNo || "—"}</TableCell>
                                     <TableCell>{paidCount}</TableCell>
                                     <TableCell>{pendingCount}</TableCell>
                                     <TableCell>
@@ -3741,7 +3939,7 @@ function App() {
                             ) : (
                               <TableRow>
                                 <TableCell
-                                  colSpan={6}
+                                  colSpan={7}
                                   className="text-center text-stone-500"
                                 >
                                   No members in this group yet.

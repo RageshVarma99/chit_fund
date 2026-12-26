@@ -6,7 +6,7 @@ const userSchema = new mongoose.Schema({
   displayName: { type: String },
   permissions: {
     clients:  { view: Boolean, create: Boolean, edit: Boolean, delete: Boolean },
-    groups:   { view: Boolean, create: Boolean, edit: Boolean, delete: Boolean, manageMembers: Boolean },
+    groups:   { view: Boolean, create: Boolean, edit: Boolean, delete: Boolean, manageMembers: Boolean, editTicket: Boolean },
     payments: { view: Boolean, record: Boolean },
     reports:  { view: Boolean, editSchedule: Boolean, uploadDocs: Boolean },
   },

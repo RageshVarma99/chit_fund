@@ -7,12 +7,19 @@ const groupSchema = new mongoose.Schema({
   durationMonths: Number,
   startMonth: String,
   startYear: Number,
-  memberIds: [String],
+  // One entry per ticket (seat) in the group. The same client may hold several
+  // tickets, so payments reference the entry's _id rather than the client.
+  members: [{
+    clientId: String,
+    ticketNo: { type: String, default: "" },
+  }],
+  memberIds: [String], // kept in sync with members (client ids, in order) for older clients
   adminFeeAmount: { type: Number, default: 0 },
   psoNo: String,
   commNo: String,
   clientDocs: [{
     clientId: String,
+    memberId: String,
     name: String,
     filename: String,
     uploadedAt: { type: Date, default: Date.now },

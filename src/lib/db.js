@@ -95,17 +95,39 @@ export const deleteGroup = async (id) => {
   });
 };
 
-export const updateGroupMembers = async (id, memberIds) => {
+// members: [{ _id?, clientId, ticketNo }] — the group's full ticket list, in order
+export const updateGroupMembers = async (id, members) => {
   const res = await fetch(`${API}/groups/${id}/members`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ memberIds })
+    body: JSON.stringify({
+      members: members.map(({ _id, clientId, ticketNo }) => ({
+        _id: String(_id || "").startsWith("legacy-") ? undefined : _id, // unsaved entries get a new id
+        clientId,
+        ticketNo,
+      })),
+      memberIds: members.map((m) => m.clientId), // understood by servers older than tickets
+    })
   });
-  return res.json();
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || `Server error ${res.status}`);
+  return body;
 };
 
-export const uploadGroupClientDocs = async (groupId, clientId, formData) => {
-  formData.append("clientId", clientId);
+export const updateMemberTicket = async (groupId, memberId, ticketNo) => {
+  const res = await fetch(`${API}/groups/${groupId}/members/${memberId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ticketNo })
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || `Server error ${res.status}`);
+  return body;
+};
+
+export const uploadGroupClientDocs = async (groupId, member, formData) => {
+  formData.append("clientId", member.clientId);
+  formData.append("memberId", member._id);
   const res = await fetch(`${API}/groups/${groupId}/client-documents`, { method: "POST", body: formData });
   if (!res.ok) { const t = await res.text(); throw new Error(`Server ${res.status}: ${t}`); }
   return res.json();

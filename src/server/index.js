@@ -41,8 +41,54 @@ app.use("/uploads", express.static(uploadsDir));
 
 // MongoDB Connection
 mongoose.connect(MONGODB_URI)
-.then(() => console.log("MongoDB Connected"))
+.then(async () => {
+  console.log("MongoDB Connected");
+  try {
+    await migrateToTicketMembers();
+  } catch (err) {
+    console.error("Ticket migration failed:", err);
+  }
+})
 .catch((err) => console.log(err));
+
+// One-time, idempotent upgrade of older data: groups used to store only
+// memberIds (client ids), and payments / documents / winners pointed at the
+// client. Each group now has one members entry per ticket, and those records
+// point at the entry so the same client can hold several tickets.
+async function migrateToTicketMembers() {
+  const stats = { groups: 0, docs: 0, payments: 0, winners: 0 };
+  const groups = await Group.find();
+  for (const g of groups) {
+    let changed = false;
+    if ((!g.members || g.members.length === 0) && (g.memberIds || []).length > 0) {
+      g.members = g.memberIds.map((clientId) => ({ clientId, ticketNo: "" }));
+      stats.groups++;
+      changed = true;
+    }
+    for (const d of g.clientDocs || []) {
+      if (!d.memberId) {
+        const m = g.members.find((x) => x.clientId === d.clientId);
+        if (m) { d.memberId = String(m._id); stats.docs++; changed = true; }
+      }
+    }
+    if (changed) await g.save();
+  }
+  const firstTicket = (groupId, clientId) => {
+    const g = groups.find((x) => String(x._id) === String(groupId));
+    const m = g?.members.find((x) => x.clientId === clientId);
+    return m ? String(m._id) : null;
+  };
+  const missing = (field) => ({ $or: [{ [field]: { $exists: false } }, { [field]: null }, { [field]: "" }] });
+  for (const p of await Payment.find(missing("memberId"))) {
+    const memberId = firstTicket(p.groupId, p.clientId);
+    if (memberId) { p.memberId = memberId; await p.save(); stats.payments++; }
+  }
+  for (const i of await Installment.find({ ...missing("winnerMemberId"), winnerId: { $nin: [null, "", "__none__"] } })) {
+    const memberId = firstTicket(i.groupId, i.winnerId);
+    if (memberId) { i.winnerMemberId = memberId; await i.save(); stats.winners++; }
+  }
+  if (Object.values(stats).some(Boolean)) console.log("Ticket migration:", stats);
+}
 
 app.get("/health", (req, res) => {
   res.json({ ok: true });
@@ -179,14 +225,56 @@ app.delete("/groups/:id", async (req, res) => {
   }
 });
 
+// Replace the group's ticket list (assign, remove, reorder). Existing entries
+// (matched by _id) keep their stored client and ticket number, so a page with
+// out-of-date data cannot overwrite tickets; those change only through the
+// ticket endpoint below. Unknown or missing _ids become new entries.
 app.patch("/groups/:id/members", async (req, res) => {
   try {
-    const { memberIds } = req.body;
-    const group = await Group.findByIdAndUpdate(
-      req.params.id,
-      { memberIds },
-      { new: true }
+    const group = await Group.findById(req.params.id);
+    if (!group) return res.status(404).json({ error: "Group not found" });
+    let members;
+    if (Array.isArray(req.body.members)) {
+      const existing = new Map(group.members.map((m) => [String(m._id), m]));
+      members = req.body.members.map((m) => {
+        const cur = m._id && existing.get(String(m._id));
+        return cur
+          ? { _id: cur._id, clientId: cur.clientId, ticketNo: cur.ticketNo }
+          : { clientId: String(m.clientId), ticketNo: String(m.ticketNo ?? "").trim() };
+      });
+    } else if (Array.isArray(req.body.memberIds)) {
+      // Older page versions send client ids only: reuse existing entries in order.
+      const pool = group.members.map((m) => m.toObject());
+      members = req.body.memberIds.map((clientId) => {
+        const i = pool.findIndex((m) => m.clientId === clientId);
+        return i >= 0 ? pool.splice(i, 1)[0] : { clientId, ticketNo: "" };
+      });
+    } else {
+      return res.status(400).json({ error: "members array is required" });
+    }
+    group.members = members;
+    group.memberIds = members.map((m) => m.clientId);
+    await group.save();
+    res.json(group);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Set the ticket number of one entry. Ticket numbers are unique within a group.
+app.patch("/groups/:id/members/:memberId", async (req, res) => {
+  try {
+    const ticketNo = String(req.body.ticketNo ?? "").trim();
+    const group = await Group.findById(req.params.id);
+    if (!group) return res.status(404).json({ error: "Group not found" });
+    const member = group.members.id(req.params.memberId);
+    if (!member) return res.status(404).json({ error: "Ticket entry not found" });
+    const taken = ticketNo && group.members.some(
+      (m) => String(m._id) !== String(member._id) && (m.ticketNo || "").trim().toLowerCase() === ticketNo.toLowerCase()
     );
+    if (taken) return res.status(409).json({ error: `Ticket No "${ticketNo}" is already used in this group.` });
+    member.ticketNo = ticketNo;
+    await group.save();
     res.json(group);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -196,9 +284,10 @@ app.patch("/groups/:id/members", async (req, res) => {
 // Upload client documents inside a group
 app.post("/groups/:id/client-documents", upload.array("documents"), async (req, res) => {
   try {
-    const { clientId } = req.body;
+    const { clientId, memberId } = req.body;
     const docs = (req.files || []).map((f) => ({
       clientId,
+      memberId,
       name: f.originalname,
       filename: f.filename,
       uploadedAt: new Date(),

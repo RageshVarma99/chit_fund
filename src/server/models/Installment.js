@@ -5,7 +5,8 @@ const installmentSchema = new mongoose.Schema({
   installmentNo: Number,
   month: String,
   year: Number,
-  winnerId: String,
+  winnerId: String,       // client id of the winner
+  winnerMemberId: String, // group.members entry (ticket) that won
   dividend: Number,
   payableAmount: Number,
   documents: [{

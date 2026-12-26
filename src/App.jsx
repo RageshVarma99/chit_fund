@@ -215,35 +215,62 @@ function clientFirstName(client) {
   return (client?.firstName || client?.name || "").trim();
 }
 
-// Inline ticket number editor: saves on Enter or when the field loses focus, Esc cancels.
-function TicketInput({ value, onSave }) {
-  const [draft, setDraft] = useState(value || "");
+// Ticket No cell: plain text; users allowed to edit double-click it to get an
+// input. Enter (or clicking away) saves and returns to text, Esc cancels.
+function TicketCell({ value, canEdit, onSave }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
-  const commit = async () => {
-    const next = draft.trim();
-    if (next === (value || "")) { setDraft(next); return; }
-    setSaving(true);
-    const ok = await onSave(next);
-    setSaving(false);
-    if (!ok) setDraft(value || "");
+  const finishedRef = useRef(false); // Enter/Esc already handled; ignore the blur that follows
+
+  const startEdit = () => {
+    finishedRef.current = false;
+    setDraft(value || "");
+    setEditing(true);
   };
+  const finish = async (save) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    const next = draft.trim();
+    if (save && next !== (value || "")) {
+      setSaving(true);
+      await onSave(next); // on failure onSave explains why; the old value stays
+      setSaving(false);
+    }
+    setEditing(false);
+  };
+
+  if (!canEdit) return <span className="px-2 font-mono text-sm">{value || "—"}</span>;
+  if (!editing) {
+    return (
+      <span
+        role="button"
+        tabIndex={0}
+        title="Double-click to edit"
+        data-ticket-cell
+        onDoubleClick={startEdit}
+        onKeyDown={(e) => { if (e.key === "Enter") startEdit(); }}
+        className="inline-block min-w-14 cursor-text rounded-md px-2 py-1 font-mono text-sm transition-colors hover:bg-accent/70"
+      >
+        {value || "—"}
+      </span>
+    );
+  }
   return (
     <Input
+      autoFocus
+      onFocus={(e) => e.target.select()}
       value={draft}
       disabled={saving}
-      placeholder="Add"
+      placeholder="Ticket No"
       aria-label="Ticket No"
       draggable={false}
       onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
+      onBlur={() => finish(true)}
       onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") {
-          const el = e.currentTarget;
-          setDraft(value || "");
-          setTimeout(() => el.blur(), 0);
-        }
+        if (e.key === "Enter") finish(true);
+        if (e.key === "Escape") finish(false);
       }}
       className="h-8 w-24 font-mono text-sm"
     />
@@ -2689,15 +2716,11 @@ function App() {
                                         </TableCell>
                                         <TableCell className="font-medium text-sm">{member.client.name}</TableCell>
                                         <TableCell>
-                                          {canDo("groups","editTicket") ? (
-                                            <TicketInput
-                                              key={`${member._id}-${member.ticketNo}`}
-                                              value={member.ticketNo}
-                                              onSave={(t) => handleSaveTicket(group._id, member._id, t)}
-                                            />
-                                          ) : (
-                                            <span className="font-mono text-sm">{member.ticketNo || "—"}</span>
-                                          )}
+                                          <TicketCell
+                                            value={member.ticketNo}
+                                            canEdit={canDo("groups","editTicket")}
+                                            onSave={(t) => handleSaveTicket(group._id, member._id, t)}
+                                          />
                                         </TableCell>
                                         <TableCell className="text-sm text-stone-500">{(member.client.phones?.[0] || member.client.phone || "—")}</TableCell>
                                         <TableCell>

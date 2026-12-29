@@ -129,27 +129,36 @@ export const uploadGroupClientDocs = async (groupId, member, formData) => {
   formData.append("clientId", member.clientId);
   formData.append("memberId", member._id);
   const res = await fetch(`${API}/groups/${groupId}/client-documents`, { method: "POST", body: formData });
-  if (!res.ok) { const t = await res.text(); throw new Error(`Server ${res.status}: ${t}`); }
+  if (!res.ok) { const t = await res.text(); let m; try { m = JSON.parse(t).error; } catch { /* not JSON */ } throw new Error(m || `Server ${res.status}: ${t}`); }
   return res.json();
 };
 
-export const deleteGroupClientDoc = async (groupId, docId) => {
-  const res = await fetch(`${API}/groups/${groupId}/client-documents/${docId}`, { method: "DELETE" });
-  if (!res.ok) { const t = await res.text(); throw new Error(`Server ${res.status}: ${t}`); }
-  return res.json();
+// Document deletes must carry the super admin's username and password,
+// which the server checks: auth = { username, password }.
+const deleteDocument = async (url, auth) => {
+  const res = await fetch(url, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ adminUsername: auth?.username, adminPassword: auth?.password }),
+  });
+  const text = await res.text();
+  let body = null;
+  try { body = JSON.parse(text); } catch { /* not JSON */ }
+  if (!res.ok) throw new Error(body?.error || `Server ${res.status}: ${text}`);
+  return body;
 };
+
+export const deleteGroupClientDoc = (groupId, docId, auth) =>
+  deleteDocument(`${API}/groups/${groupId}/client-documents/${docId}`, auth);
 
 export const uploadGroupDocs = async (groupId, formData) => {
   const res = await fetch(`${API}/groups/${groupId}/documents`, { method: "POST", body: formData });
-  if (!res.ok) { const t = await res.text(); throw new Error(`Server ${res.status}: ${t}`); }
+  if (!res.ok) { const t = await res.text(); let m; try { m = JSON.parse(t).error; } catch { /* not JSON */ } throw new Error(m || `Server ${res.status}: ${t}`); }
   return res.json();
 };
 
-export const deleteGroupDoc = async (groupId, docId) => {
-  const res = await fetch(`${API}/groups/${groupId}/documents/${docId}`, { method: "DELETE" });
-  if (!res.ok) { const t = await res.text(); throw new Error(`Server ${res.status}: ${t}`); }
-  return res.json();
-};
+export const deleteGroupDoc = (groupId, docId, auth) =>
+  deleteDocument(`${API}/groups/${groupId}/documents/${docId}`, auth);
 
 export const getPayments = async () => {
   const res = await fetch(`${API}/payments`);
@@ -209,12 +218,9 @@ export const uploadInstallmentDocs = async (id, formData) => {
     method: "POST",
     body: formData,
   });
-  if (!res.ok) { const t = await res.text(); throw new Error(`Server ${res.status}: ${t}`); }
+  if (!res.ok) { const t = await res.text(); let m; try { m = JSON.parse(t).error; } catch { /* not JSON */ } throw new Error(m || `Server ${res.status}: ${t}`); }
   return res.json();
 };
 
-export const deleteInstallmentDoc = async (id, docId) => {
-  const res = await fetch(`${API}/installments/${id}/documents/${docId}`, { method: "DELETE" });
-  if (!res.ok) { const t = await res.text(); throw new Error(`Server ${res.status}: ${t}`); }
-  return res.json();
-};
+export const deleteInstallmentDoc = (id, docId, auth) =>
+  deleteDocument(`${API}/installments/${id}/documents/${docId}`, auth);

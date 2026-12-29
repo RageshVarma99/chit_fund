@@ -277,6 +277,79 @@ function TicketCell({ value, canEdit, onSave }) {
   );
 }
 
+// Asks for the super admin's username and password before a document is
+// deleted. The server checks them; a wrong pair leaves the document in place.
+function DeleteDocumentDialog({ target, onClose, onDelete }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!username.trim() || !password) {
+      setError("Enter the super admin username and password.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await onDelete(target, { username: username.trim(), password });
+    } catch (err) {
+      setError(err.message);
+      setPassword("");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={!!target} onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Delete Document?</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4">
+          <p className="text-sm text-stone-600">
+            Delete <span className="break-all font-semibold">{target?.docName}</span>? This cannot be undone.
+            Enter the super admin username and password to confirm.
+          </p>
+          <div className="space-y-1.5">
+            <Label htmlFor="delete-doc-admin-user">Super admin username</Label>
+            <Input
+              id="delete-doc-admin-user"
+              autoFocus
+              autoComplete="off"
+              value={username}
+              disabled={busy}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="delete-doc-admin-pass">Super admin password</Label>
+            <Input
+              id="delete-doc-admin-pass"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              disabled={busy}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
+          {error && <p className="text-sm font-medium text-red-600" role="alert">{error}</p>}
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" className="flex-1 rounded-xl" disabled={busy} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="destructive" className="flex-1 rounded-xl" disabled={busy}>
+              {busy ? "Deleting…" : "Delete"}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function numberToWords(n) {
   if (n === 0) return "Zero Only";
   const ones = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
@@ -537,7 +610,7 @@ function App() {
   const [editGroupDialog, setEditGroupDialog] = useState(null); // group object being edited
   const [editGroupForm, setEditGroupForm] = useState(null);
   const [editInstDialog, setEditInstDialog] = useState(false);
-  const [deleteDocConfirm, setDeleteDocConfirm] = useState(null); // { installmentId, docId, docName }
+  const [docDelete, setDocDelete] = useState(null); // { kind: "client" | "group" | "installment", parentId, docId, docName }
   const [editingSlot, setEditingSlot] = useState(null);
   const [instEditForm, setInstEditForm] = useState({
     winnerMemberId: "__none__",
@@ -986,18 +1059,21 @@ function App() {
     }
   };
 
-  const handleDeleteDoc = async () => {
-    const { installmentId, docId } = deleteDocConfirm;
-    try {
-      const updated = await deleteInstallmentDoc(installmentId, docId);
+  // Errors are shown inside the delete dialog, so they are not caught here.
+  const handleDeleteDoc = async (target, auth) => {
+    const { kind, parentId, docId } = target;
+    if (kind === "installment") {
+      const updated = await deleteInstallmentDoc(parentId, docId, auth);
       setData(prev => ({
         ...prev,
-        installments: prev.installments.map(i => i._id === installmentId ? updated : i),
+        installments: prev.installments.map(i => i._id === parentId ? updated : i),
       }));
-      setDeleteDocConfirm(null);
-    } catch (err) {
-      alert("Failed to delete document: " + err.message);
+    } else {
+      const remove = kind === "client" ? deleteGroupClientDoc : deleteGroupDoc;
+      const updated = await remove(parentId, docId, auth);
+      setData(prev => ({ ...prev, groups: prev.groups.map(g => g._id === parentId ? updated : g) }));
     }
+    setDocDelete(null);
   };
 
   const selectedGroupTimeline = useMemo(() => {
@@ -2739,11 +2815,7 @@ function App() {
                                                 {isSuperAdmin && (
                                                   <button
                                                     title="Delete document"
-                                                    onClick={async () => {
-                                                      if (!window.confirm(`Delete "${doc.name}"?`)) return;
-                                                      const updated = await deleteGroupClientDoc(group._id, doc._id);
-                                                      setData((prev) => ({ ...prev, groups: prev.groups.map((g) => g._id === group._id ? updated : g) }));
-                                                    }}
+                                                    onClick={() => setDocDelete({ kind: "client", parentId: group._id, docId: doc._id, docName: doc.name })}
                                                   >
                                                     <X className="h-3 w-3 text-red-400 hover:text-red-600" />
                                                   </button>
@@ -2834,11 +2906,7 @@ function App() {
                                   {isSuperAdmin && (
                                     <button
                                       title="Delete document"
-                                      onClick={async () => {
-                                        if (!window.confirm(`Delete "${doc.name}"?`)) return;
-                                        const updated = await deleteGroupDoc(group._id, doc._id);
-                                        setData((prev) => ({ ...prev, groups: prev.groups.map((g) => g._id === group._id ? updated : g) }));
-                                      }}
+                                      onClick={() => setDocDelete({ kind: "group", parentId: group._id, docId: doc._id, docName: doc.name })}
                                     >
                                       <X className="h-3 w-3 text-red-400 hover:text-red-600" />
                                     </button>
@@ -3481,28 +3549,6 @@ function App() {
               </span>
             </div>
 
-            {/* Delete document confirmation dialog */}
-            <Dialog open={!!deleteDocConfirm} onOpenChange={(o) => !o && setDeleteDocConfirm(null)}>
-              <DialogContent className="max-w-sm">
-                <DialogHeader>
-                  <DialogTitle>Delete Document?</DialogTitle>
-                </DialogHeader>
-                <p className="text-sm text-stone-600">
-                  Are you sure you want to delete{" "}
-                  <span className="font-semibold">{deleteDocConfirm?.docName}</span>?
-                  This cannot be undone.
-                </p>
-                <div className="flex gap-2 pt-2">
-                  <Button variant="outline" className="flex-1 rounded-xl" onClick={() => setDeleteDocConfirm(null)}>
-                    Cancel
-                  </Button>
-                  <Button variant="destructive" className="flex-1 rounded-xl" onClick={handleDeleteDoc}>
-                    Delete
-                  </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
-
             {/* Installment edit dialog */}
             <Dialog open={editInstDialog} onOpenChange={setEditInstDialog}>
               <DialogContent className="max-w-md">
@@ -3778,8 +3824,9 @@ function App() {
                                           {isSuperAdmin && (
                                           <button
                                             title="Delete document"
-                                            onClick={() => setDeleteDocConfirm({
-                                              installmentId: row.inst._id,
+                                            onClick={() => setDocDelete({
+                                              kind: "installment",
+                                              parentId: row.inst._id,
                                               docId: doc._id,
                                               docName: doc.name,
                                             })}
@@ -3980,6 +4027,13 @@ function App() {
           </TabsContent>
         </Tabs>
         </main>
+        {/* Remounts for each document so the fields start empty. */}
+        <DeleteDocumentDialog
+          key={docDelete?.docId || "none"}
+          target={docDelete}
+          onClose={() => setDocDelete(null)}
+          onDelete={handleDeleteDoc}
+        />
       </div>
     </div>
   );

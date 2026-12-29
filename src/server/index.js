@@ -7,6 +7,8 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 
 import Client from "./models/Client.js";
 import Group from "./models/Group.js";
@@ -18,17 +20,55 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 5000;
 const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/chitfund";
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN;
+// Older uploads were written to this folder. New uploads go to MongoDB
+// (GridFS), because the server's disk on hosts like Render is wiped on every
+// restart and redeploy. The folder is still served so old local files open.
 const uploadsDir = process.env.UPLOADS_DIR || path.join(__dirname, "uploads");
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadsDir),
-  filename: (req, file, cb) => {
-    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, unique + path.extname(file.originalname));
-  },
+const MAX_UPLOAD_MB = 20;
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_UPLOAD_MB * 1024 * 1024 },
+  defParamCharset: "utf8", // browsers send file names as UTF-8 (Tamil names etc.)
 });
-const upload = multer({ storage });
+
+const SUPER_ADMIN = { username: "aknith", password: "adminaknith", displayName: "Aknith" };
+const isSuperAdminLogin = (username, password) =>
+  username === SUPER_ADMIN.username && password === SUPER_ADMIN.password;
+
+// Deleting a document needs the super admin's username and password,
+// whoever is logged in.
+function requireSuperAdmin(req, res) {
+  const { adminUsername, adminPassword } = req.body || {};
+  if (isSuperAdminLogin(String(adminUsername || "").trim(), adminPassword)) return true;
+  res.status(403).json({ error: "Incorrect super admin username or password." });
+  return false;
+}
+
+const fileBucket = () => new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: "uploads" });
+
+// Store multer's in-memory files in MongoDB and return the document entries.
+async function storeFiles(files) {
+  const docs = [];
+  for (const f of files || []) {
+    const filename = `${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(f.originalname)}`;
+    const stream = fileBucket().openUploadStream(filename, {
+      metadata: { originalName: f.originalname, contentType: f.mimetype },
+    });
+    await pipeline(Readable.from(f.buffer), stream);
+    docs.push({ name: f.originalname, filename, uploadedAt: new Date() });
+  }
+  return docs;
+}
+
+async function removeStoredFile(filename) {
+  if (!filename) return;
+  const bucket = fileBucket();
+  for (const f of await bucket.find({ filename }).toArray()) await bucket.delete(f._id);
+  const filePath = path.join(uploadsDir, path.basename(filename));
+  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+}
 
 const app = express();
 
@@ -37,7 +77,32 @@ app.use(cors({
   origin: CLIENT_ORIGIN ? CLIENT_ORIGIN.split(",").map((origin) => origin.trim()) : true,
 }));
 app.use(express.json());
+app.get("/uploads/:filename", async (req, res, next) => {
+  try {
+    const bucket = fileBucket();
+    const file = await bucket.find({ filename: req.params.filename }).limit(1).next();
+    if (!file) return next();
+    const name = file.metadata?.originalName || file.filename;
+    res.set({
+      "Content-Type": file.metadata?.contentType || "application/octet-stream",
+      "Content-Length": String(file.length),
+      "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(name)}`,
+    });
+    bucket.openDownloadStream(file._id).on("error", next).pipe(res);
+  } catch (err) {
+    next(err);
+  }
+});
 app.use("/uploads", express.static(uploadsDir));
+app.use("/uploads", (req, res) => {
+  res.status(404).type("html").send(
+    `<!doctype html><meta charset="utf-8"><title>File not found</title>
+<body style="font-family:system-ui,sans-serif;max-width:560px;margin:60px auto;padding:0 20px;color:#333">
+<h2>This file is no longer available</h2>
+<p>It was uploaded before documents were saved in the database, and the server lost it during a restart.
+Please delete this document in Aknith Chits and upload it again.</p></body>`
+  );
+});
 
 // MongoDB Connection
 mongoose.connect(MONGODB_URI)
@@ -100,8 +165,8 @@ app.get("/health", (req, res) => {
 
 app.post("/auth/login", async (req, res) => {
   const { username, password } = req.body;
-  if (username === "aknith" && password === "adminaknith") {
-    return res.json({ _id: "superadmin", username: "aknith", displayName: "Aknith", role: "superadmin" });
+  if (isSuperAdminLogin(username, password)) {
+    return res.json({ _id: "superadmin", username: SUPER_ADMIN.username, displayName: SUPER_ADMIN.displayName, role: "superadmin" });
   }
   try {
     const user = await User.findOne({ username, password });
@@ -285,13 +350,7 @@ app.patch("/groups/:id/members/:memberId", async (req, res) => {
 app.post("/groups/:id/client-documents", upload.array("documents"), async (req, res) => {
   try {
     const { clientId, memberId } = req.body;
-    const docs = (req.files || []).map((f) => ({
-      clientId,
-      memberId,
-      name: f.originalname,
-      filename: f.filename,
-      uploadedAt: new Date(),
-    }));
+    const docs = (await storeFiles(req.files)).map((d) => ({ clientId, memberId, ...d }));
     const group = await Group.findByIdAndUpdate(
       req.params.id,
       { $push: { clientDocs: { $each: docs } } },
@@ -305,14 +364,12 @@ app.post("/groups/:id/client-documents", upload.array("documents"), async (req, 
 
 // Delete a client document from a group
 app.delete("/groups/:id/client-documents/:docId", async (req, res) => {
+  if (!requireSuperAdmin(req, res)) return;
   try {
     const group = await Group.findById(req.params.id);
     if (!group) return res.status(404).json({ error: "Group not found" });
     const doc = group.clientDocs.id(req.params.docId);
-    if (doc) {
-      const filePath = path.join(uploadsDir, doc.filename);
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    }
+    if (doc) await removeStoredFile(doc.filename);
     const updated = await Group.findByIdAndUpdate(
       req.params.id,
       { $pull: { clientDocs: { _id: req.params.docId } } },
@@ -327,11 +384,7 @@ app.delete("/groups/:id/client-documents/:docId", async (req, res) => {
 // Upload group-level reference documents
 app.post("/groups/:id/documents", upload.array("documents"), async (req, res) => {
   try {
-    const docs = (req.files || []).map((f) => ({
-      name: f.originalname,
-      filename: f.filename,
-      uploadedAt: new Date(),
-    }));
+    const docs = await storeFiles(req.files);
     const group = await Group.findByIdAndUpdate(
       req.params.id,
       { $push: { groupDocs: { $each: docs } } },
@@ -345,14 +398,12 @@ app.post("/groups/:id/documents", upload.array("documents"), async (req, res) =>
 
 // Delete a group-level document
 app.delete("/groups/:id/documents/:docId", async (req, res) => {
+  if (!requireSuperAdmin(req, res)) return;
   try {
     const group = await Group.findById(req.params.id);
     if (!group) return res.status(404).json({ error: "Group not found" });
     const doc = group.groupDocs.id(req.params.docId);
-    if (doc) {
-      const filePath = path.join(uploadsDir, doc.filename);
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    }
+    if (doc) await removeStoredFile(doc.filename);
     const updated = await Group.findByIdAndUpdate(
       req.params.id,
       { $pull: { groupDocs: { _id: req.params.docId } } },
@@ -444,11 +495,7 @@ app.delete("/installments/:id", async (req, res) => {
 // Upload documents to an installment
 app.post("/installments/:id/documents", upload.array("documents"), async (req, res) => {
   try {
-    const docs = (req.files || []).map((f) => ({
-      name: f.originalname,
-      filename: f.filename,
-      uploadedAt: new Date(),
-    }));
+    const docs = await storeFiles(req.files);
     const installment = await Installment.findByIdAndUpdate(
       req.params.id,
       { $push: { documents: { $each: docs } } },
@@ -462,14 +509,12 @@ app.post("/installments/:id/documents", upload.array("documents"), async (req, r
 
 // Delete a single document from an installment
 app.delete("/installments/:id/documents/:docId", async (req, res) => {
+  if (!requireSuperAdmin(req, res)) return;
   try {
     const installment = await Installment.findById(req.params.id);
     if (!installment) return res.status(404).json({ error: "Installment not found" });
     const doc = installment.documents.id(req.params.docId);
-    if (doc) {
-      const filePath = path.join(uploadsDir, doc.filename);
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    }
+    if (doc) await removeStoredFile(doc.filename);
     const updated = await Installment.findByIdAndUpdate(
       req.params.id,
       { $pull: { documents: { _id: req.params.docId } } },
@@ -479,6 +524,17 @@ app.delete("/installments/:id/documents/:docId", async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// Upload errors (such as a file over the size limit) come back as JSON.
+app.use((err, req, res, next) => {
+  if (err instanceof multer.MulterError) {
+    const message = err.code === "LIMIT_FILE_SIZE"
+      ? `File is too large. The limit is ${MAX_UPLOAD_MB} MB per file.`
+      : err.message;
+    return res.status(400).json({ error: message });
+  }
+  next(err);
 });
 
 // ----------------------

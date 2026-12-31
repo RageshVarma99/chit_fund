@@ -11,6 +11,8 @@ const paymentSchema = new mongoose.Schema({
   mode: String,
   transactionId: String,
   remark: String,
+  receiptNo: { type: String, unique: true, sparse: true },  // REC-2026-0001, assigned by the server
+  verifyCode: { type: String, unique: true, sparse: true }, // random code behind the receipt's QR
   createdAt: {
     type: Date,
     default: Date.now

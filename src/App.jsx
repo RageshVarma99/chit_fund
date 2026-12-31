@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import LOGO_B64 from "./logoBase64.js";
 import SIGN_B64 from "./signBase64.js";
+import VerifyReceiptPage from "./VerifyReceipt.jsx";
 import {
   Card,
   CardContent,
@@ -62,6 +63,7 @@ import {
   UserCog,
   UserRound,
   LockKeyhole,
+  FileSpreadsheet,
 } from "lucide-react";
 import {
   getClients,
@@ -374,7 +376,16 @@ async function downloadReceipt({ payment, client, group, ticketNo, chitDueNo }) 
   try {
     const { jsPDF } = await import("jspdf");
 
-    const receiptNo = payment._id ? parseInt(payment._id.slice(-5), 16) % 9000 + 1000 : Math.floor(Math.random() * 9000 + 1000);
+    // The server numbers every payment (REC-2026-0001). The fallback only shows
+    // while an older server is still running.
+    const receiptNo = payment.receiptNo ||
+      (payment._id ? parseInt(payment._id.slice(-5), 16) % 9000 + 1000 : Math.floor(Math.random() * 9000 + 1000));
+    const verifyUrl = payment.verifyCode
+      ? `${window.location.origin}${import.meta.env.BASE_URL}?verify=${payment.verifyCode}`
+      : null;
+    const qrImage = verifyUrl
+      ? await (await import("qrcode")).default.toDataURL(verifyUrl, { errorCorrectionLevel: "M", margin: 0, width: 320 })
+      : null;
     const totalChit = Number(group.monthlyAmount) * Number(group.durationMonths);
     const chitLabel = totalChit >= 100000 ? (totalChit / 100000) + " Lakhs" : formatCurrency(totalChit);
     const amtWords = numberToWords(Number(payment.amount));
@@ -515,7 +526,22 @@ async function downloadReceipt({ payment, client, group, ticketNo, chitDueNo }) 
     const sigH = 18;
     const sigW = sigH * (299 / 200); // ~26.9mm
     pdf.addImage(SIGN_B64, "PNG", R - sigW, y, sigW, sigH);
-    y += sigH + 1;
+
+    // ── QR code to check the receipt online (bottom-left) ──
+    const qrS = 20;
+    if (qrImage) {
+      pdf.addImage(qrImage, "PNG", L, y, qrS, qrS);
+      const tx = L + qrS + 3;
+      pdf.setTextColor(...G); pdf.setFont("helvetica", "bold"); pdf.setFontSize(8);
+      pdf.text("Scan to verify this receipt", tx, y + 5);
+      pdf.setTextColor(...K); pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5);
+      pdf.text("Verification code:", tx, y + 10);
+      pdf.setFont("courier", "bold"); pdf.setFontSize(9);
+      pdf.text(payment.verifyCode, tx + pdf.getTextWidth("Verification code: ") + 1, y + 10);
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(6.5); pdf.setTextColor(...D);
+      pdf.text(verifyUrl.replace(/^https?:\/\//, ""), tx, y + 15);
+    }
+    y += Math.max(sigH, qrImage ? qrS : 0) + 1;
 
     // ── Bottom divider (tight to signature) ──
     pdf.setDrawColor(...G); dot();
@@ -529,16 +555,192 @@ async function downloadReceipt({ payment, client, group, ticketNo, chitDueNo }) 
   }
 }
 
+// ── Export to Excel ──────────────────────────────────────────────────────
+// One .xlsx with a sheet each for payments, clients, groups, group members
+// (tickets) and auctions, built from the data already loaded in the app.
+const XL_HEADER = { fontWeight: "bold", textColor: "#FFFFFF", backgroundColor: "#2F5F3A" };
+const XL_MONEY = "#,##0";
+
+function xlDate(value) {
+  // Plain dates ("2026-04-30") as typed; timestamps by their local (India) day.
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
+  if (m) return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const d = value ? new Date(value) : null;
+  return d && !isNaN(d) ? new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) : null;
+}
+
+function xlCell(col, v) {
+  if (v === null || v === undefined || v === "") return null;
+  if (col.type === Number) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return { value: String(v), type: String };
+    return col.format ? { value: n, type: Number, format: col.format } : { value: n, type: Number };
+  }
+  if (col.type === Date) {
+    const d = v instanceof Date ? v : xlDate(v);
+    return d ? { value: d, type: Date, format: "dd-mmm-yyyy" } : { value: String(v), type: String };
+  }
+  return { value: String(v), type: String };
+}
+
+function xlSheet(name, columns, rows, totalRow) {
+  return {
+    sheet: name,
+    stickyRowsCount: 1,
+    columns: columns.map((c) => ({ width: c.width })),
+    data: [
+      columns.map((c) => ({ value: c.header, ...XL_HEADER })),
+      ...rows.map((r) => columns.map((c) => xlCell(c, c.get(r)))),
+      ...(totalRow ? [totalRow] : []),
+    ],
+  };
+}
+
+async function exportToExcel({ clients = [], groups = [], payments = [], installments = [] }) {
+  try {
+    const { default: writeExcelFile } = await import("write-excel-file/browser");
+    const clientById = new Map(clients.map((c) => [c._id, c]));
+    const groupById = new Map(groups.map((g) => [g._id, g]));
+    const fullName = (c) => (c ? c.name || joinName(c.firstName, c.lastName) : "");
+    const phones = (c) => (c?.phones?.length ? c.phones : c?.phone ? [c.phone] : []).filter(Boolean);
+
+    // Every ticket, with its group, client and S No.
+    const tickets = groups.flatMap((g) =>
+      resolveMembers(g, clients).map((m) => ({ ...m, group: g }))
+    );
+    const ticketById = new Map(tickets.map((t) => [t._id, t]));
+
+    const paymentRows = payments
+      .map((p) => {
+        const group = groupById.get(p.groupId);
+        const ticket = ticketById.get(paymentMemberId(p, group));
+        return { p, group, ticket, client: clientById.get(p.clientId) || ticket?.client };
+      })
+      .sort((a, b) =>
+        String(a.p.paymentDate || "9999").localeCompare(String(b.p.paymentDate || "9999")) || // undated last
+        String(a.p.receiptNo || "").localeCompare(String(b.p.receiptNo || ""))
+      );
+    const paidBy = (pred) => payments.filter(pred).reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+    const paymentCols = [
+      { header: "Receipt No", width: 16, get: (r) => r.p.receiptNo },
+      { header: "Payment Date", width: 13, type: Date, get: (r) => r.p.paymentDate },
+      { header: "Client Name", width: 30, get: (r) => fullName(r.client) },
+      { header: "Phone", width: 14, get: (r) => phones(r.client)[0] },
+      { header: "Group", width: 18, get: (r) => r.group?.name },
+      { header: "Group No", width: 10, get: (r) => r.group?.groupNumber },
+      { header: "S No", width: 6, type: Number, get: (r) => r.ticket?.sNo },
+      { header: "Ticket No", width: 10, get: (r) => r.ticket?.ticketNo },
+      { header: "For Month", width: 11, get: (r) => r.p.month },
+      { header: "Year", width: 7, type: Number, get: (r) => r.p.year },
+      { header: "Amount (₹)", width: 13, type: Number, format: XL_MONEY, get: (r) => r.p.amount },
+      { header: "Mode", width: 14, get: (r) => r.p.mode },
+      { header: "Transaction / Cheque No", width: 22, get: (r) => r.p.transactionId },
+      { header: "Remark", width: 28, get: (r) => r.p.remark },
+    ];
+    const paymentTotal = paymentCols.map((c) =>
+      c.header === "Client Name" ? { value: `Total (${paymentRows.length} payments)`, fontWeight: "bold" }
+      : c.header === "Amount (₹)" ? { value: paidBy(() => true), type: Number, format: XL_MONEY, fontWeight: "bold" }
+      : null
+    );
+
+    const clientCols = [
+      { header: "Client Code", width: 12, get: (c) => c.clientCode },
+      { header: "First Name", width: 18, get: (c) => c.firstName },
+      { header: "Last Name", width: 18, get: (c) => c.lastName },
+      { header: "Full Name", width: 30, get: (c) => fullName(c) },
+      { header: "Phone", width: 14, get: (c) => phones(c)[0] },
+      { header: "Other Phones", width: 18, get: (c) => phones(c).slice(1).join(", ") },
+      { header: "Email", width: 26, get: (c) => c.email },
+      { header: "Address", width: 34, get: (c) => c.address },
+      { header: "Groups & Tickets", width: 30, get: (c) => tickets.filter((t) => t.clientId === c._id).map((t) => `${t.group.name} (${ticketLabel(t)})`).join(", ") },
+      { header: "Total Paid (₹)", width: 14, type: Number, format: XL_MONEY, get: (c) => paidBy((p) => p.clientId === c._id) },
+      { header: "Notes", width: 30, get: (c) => c.notes },
+      { header: "Added On", width: 13, type: Date, get: (c) => c.createdAt },
+    ];
+
+    const groupCols = [
+      { header: "Group No", width: 10, get: (g) => g.groupNumber },
+      { header: "Group Name", width: 20, get: (g) => g.name },
+      { header: "Monthly Amount (₹)", width: 17, type: Number, format: XL_MONEY, get: (g) => g.monthlyAmount },
+      { header: "Duration (Months)", width: 16, type: Number, get: (g) => g.durationMonths },
+      { header: "Chit Value (₹)", width: 15, type: Number, format: XL_MONEY, get: (g) => Number(g.monthlyAmount || 0) * Number(g.durationMonths || 0) },
+      { header: "Start Month", width: 12, get: (g) => g.startMonth },
+      { header: "Start Year", width: 10, type: Number, get: (g) => g.startYear },
+      { header: "Tickets", width: 8, type: Number, get: (g) => resolveMembers(g, clients).length },
+      { header: "Collected (₹)", width: 14, type: Number, format: XL_MONEY, get: (g) => paidBy((p) => p.groupId === g._id) },
+      { header: "PSO No", width: 14, get: (g) => g.psoNo },
+      { header: "Commencement No", width: 17, get: (g) => g.commNo },
+      { header: "Admin Fee (₹)", width: 13, type: Number, format: XL_MONEY, get: (g) => g.adminFeeAmount },
+    ];
+
+    const memberCols = [
+      { header: "Group No", width: 10, get: (t) => t.group.groupNumber },
+      { header: "Group Name", width: 20, get: (t) => t.group.name },
+      { header: "S No", width: 6, type: Number, get: (t) => t.sNo },
+      { header: "Ticket No", width: 10, get: (t) => t.ticketNo },
+      { header: "Client Code", width: 12, get: (t) => t.client.clientCode },
+      { header: "Client Name", width: 30, get: (t) => fullName(t.client) },
+      { header: "Phone", width: 14, get: (t) => phones(t.client)[0] },
+      { header: "Payments", width: 10, type: Number, get: (t) => payments.filter((p) => p.groupId === t.group._id && paymentMemberId(p, t.group) === t._id).length },
+      { header: "Total Paid (₹)", width: 14, type: Number, format: XL_MONEY, get: (t) => paidBy((p) => p.groupId === t.group._id && paymentMemberId(p, t.group) === t._id) },
+    ];
+
+    const auctionRows = installments
+      .map((i) => {
+        const group = groupById.get(i.groupId);
+        const winner = ticketById.get(i.winnerMemberId) ||
+          (i.winnerId && i.winnerId !== "__none__"
+            ? tickets.find((t) => t.group._id === i.groupId && t.clientId === i.winnerId)
+            : null);
+        return { i, group, winner };
+      })
+      .filter((r) => r.group)
+      .sort((a, b) => String(a.group.name).localeCompare(String(b.group.name)) || Number(a.i.installmentNo) - Number(b.i.installmentNo));
+    const auctionCols = [
+      { header: "Group No", width: 10, get: (r) => r.group.groupNumber },
+      { header: "Group Name", width: 20, get: (r) => r.group.name },
+      { header: "Installment No", width: 14, type: Number, get: (r) => r.i.installmentNo },
+      { header: "Month", width: 11, get: (r) => r.i.month },
+      { header: "Year", width: 7, type: Number, get: (r) => r.i.year },
+      { header: "Winner", width: 30, get: (r) => fullName(r.winner?.client) },
+      { header: "Winner Ticket No", width: 15, get: (r) => r.winner?.ticketNo },
+      { header: "Dividend (₹)", width: 13, type: Number, format: XL_MONEY, get: (r) => r.i.dividend },
+      { header: "Payable Amount (₹)", width: 17, type: Number, format: XL_MONEY, get: (r) => r.i.payableAmount },
+    ];
+
+    const today = new Date();
+    const stamp = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    await writeExcelFile([
+      xlSheet("Payments", paymentCols, paymentRows, paymentTotal),
+      xlSheet("Clients", clientCols, [...clients].sort((a, b) => String(a.clientCode || "").localeCompare(String(b.clientCode || "")))),
+      xlSheet("Groups", groupCols, groups),
+      xlSheet("Group Members", memberCols, tickets),
+      xlSheet("Auctions", auctionCols, auctionRows),
+    ]).toFile(`Aknith_Chits_${stamp}.xlsx`);
+  } catch (err) {
+    console.error("Excel export failed:", err);
+    alert("Could not create the Excel file: " + err.message);
+  }
+}
+
 const DEFAULT_PERMISSIONS = {
   clients:  { view: false, create: false, edit: false, delete: false },
   groups:   { view: false, create: false, edit: false, delete: false, manageMembers: false, editTicket: false },
   payments: { view: false, record: false },
-  reports:  { view: false, editSchedule: false, uploadDocs: false },
+  reports:  { view: false, editSchedule: false, uploadDocs: false, exportExcel: false },
 };
 
 const SESSION_VERSION = "v1";
 
+// A receipt's QR opens ?verify=CODE: show the public check page, no login.
 function App() {
+  const verifyCode = new URLSearchParams(window.location.search).get("verify");
+  if (verifyCode !== null) return <VerifyReceiptPage initialCode={verifyCode} />;
+  return <MainApp />;
+}
+
+function MainApp() {
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       if (localStorage.getItem("chitfund_session_version") !== SESSION_VERSION) {
@@ -610,6 +812,7 @@ function App() {
   const [editGroupDialog, setEditGroupDialog] = useState(null); // group object being edited
   const [editGroupForm, setEditGroupForm] = useState(null);
   const [editInstDialog, setEditInstDialog] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [docDelete, setDocDelete] = useState(null); // { kind: "client" | "group" | "installment", parentId, docId, docName }
   const [editingSlot, setEditingSlot] = useState(null);
   const [instEditForm, setInstEditForm] = useState({
@@ -1566,7 +1769,7 @@ function App() {
                       { key: "clients",  label: "Clients",  actions: ["view","create","edit","delete"] },
                       { key: "groups",   label: "Groups",   actions: ["view","create","edit","delete","manageMembers","editTicket"] },
                       { key: "payments", label: "Payments", actions: ["view","record"] },
-                      { key: "reports",  label: "Reports",  actions: ["view","editSchedule","uploadDocs"] },
+                      { key: "reports",  label: "Reports",  actions: ["view","editSchedule","uploadDocs","exportExcel"] },
                     ].map(({ key, label, actions }) => (
                       <div key={key}>
                         <p className="text-xs font-medium text-stone-500 uppercase mb-1">{label}</p>
@@ -2959,6 +3162,7 @@ function App() {
                         </p>
                       )}
                       <div className="rounded-xl bg-stone-50 divide-y divide-stone-200 overflow-hidden text-sm">
+                        {snap?.receiptNo && <Row label="Receipt No" after={snap.receiptNo} />}
                         <Row label="Client" after={cli?.name || "—"} />
                         <Row label="Ticket No" after={ticket?.ticketNo || "—"} />
                         <Row label="Group" after={grp?.name || "—"} />
@@ -3456,7 +3660,7 @@ function App() {
                                                 <div key={pmt._id} className="flex items-center justify-center gap-1.5">
                                                   <button
                                                     className="text-[9px] text-blue-500 hover:text-blue-700 hover:underline whitespace-nowrap leading-tight"
-                                                    title={`Receipt ${cellPayments.length > 1 ? pi + 1 : ""} — ${formatCurrency(pmt.amount)}`}
+                                                    title={`${pmt.receiptNo || `Receipt ${cellPayments.length > 1 ? pi + 1 : ""}`} — ${formatCurrency(pmt.amount)}`}
                                                     onClick={(e) => {
                                                       e.stopPropagation();
                                                       const ticketNo = member.ticketNo || "—";
@@ -3547,6 +3751,21 @@ function App() {
                 ).length}{" "}
                 group(s)
               </span>
+              {canDo("reports", "exportExcel") && (
+                <Button
+                  variant="outline"
+                  className="ml-auto rounded-xl"
+                  disabled={exporting}
+                  onClick={async () => {
+                    setExporting(true);
+                    await exportToExcel(data);
+                    setExporting(false);
+                  }}
+                >
+                  <FileSpreadsheet className="mr-2 h-4 w-4 text-green-700" />
+                  {exporting ? "Preparing…" : "Export to Excel"}
+                </Button>
+              )}
             </div>
 
             {/* Installment edit dialog */}

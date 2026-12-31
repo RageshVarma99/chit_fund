@@ -171,6 +171,21 @@ export const addPayment = async (data) => {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data)
   });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Server ${res.status}: ${text}`);
+  }
+  return res.json();
+};
+
+// Public receipt check used by the QR page. Returns the receipt details, or
+// null when no receipt has this code. Waits up to 90 s for a sleeping server.
+export const verifyReceipt = async (code) => {
+  const res = await fetch(`${API}/verify/${encodeURIComponent(code)}`, {
+    signal: AbortSignal.timeout(90000),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Server ${res.status}`);
   return res.json();
 };
 

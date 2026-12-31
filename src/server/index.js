@@ -6,6 +6,7 @@ import cors from "cors";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
+import crypto from "crypto";
 import { fileURLToPath } from "url";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
@@ -15,6 +16,7 @@ import Group from "./models/Group.js";
 import Payment from "./models/Payment.js";
 import Installment from "./models/Installment.js";
 import User from "./models/User.js";
+import Counter from "./models/Counter.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 5000;
@@ -113,6 +115,11 @@ mongoose.connect(MONGODB_URI)
   } catch (err) {
     console.error("Ticket migration failed:", err);
   }
+  try {
+    await assignMissingReceipts();
+  } catch (err) {
+    console.error("Receipt number migration failed:", err);
+  }
 })
 .catch((err) => console.log(err));
 
@@ -153,6 +160,69 @@ async function migrateToTicketMembers() {
     if (memberId) { i.winnerMemberId = memberId; await i.save(); stats.winners++; }
   }
   if (Object.values(stats).some(Boolean)) console.log("Ticket migration:", stats);
+}
+
+// ----------------------
+// RECEIPT NUMBERS & VERIFICATION CODES
+// ----------------------
+
+// Receipt numbers run per year of the payment date: REC-2026-0001, REC-2026-0002...
+function receiptYear(payment) {
+  const m = /^(\d{4})-\d{2}-\d{2}/.exec(payment.paymentDate || "");
+  if (m) return Number(m[1]);
+  const when = payment.createdAt ? new Date(payment.createdAt) : new Date();
+  return Number(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", year: "numeric" }).format(when));
+}
+
+async function nextReceiptNo(year) {
+  const bump = () => Counter.findOneAndUpdate(
+    { _id: `receipt-${year}` },
+    { $inc: { seq: 1 } },
+    { upsert: true, returnDocument: "after" }
+  );
+  let counter;
+  try {
+    counter = await bump();
+  } catch (err) {
+    if (err.code !== 11000) throw err;
+    counter = await bump(); // two first receipts of a year raced to create the counter
+  }
+  return `REC-${year}-${String(counter.seq).padStart(4, "0")}`;
+}
+
+// 12 random characters from an alphabet without look-alikes (no 0/O, 1/I),
+// shown as XXXX-XXXX-XXXX.
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const formatCode = (s) => `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}`;
+function makeVerifyCode() {
+  let s = "";
+  for (const b of crypto.randomBytes(12)) s += CODE_ALPHABET[b & 31];
+  return formatCode(s);
+}
+function normalizeCode(code) {
+  const s = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return s.length === 12 ? formatCode(s) : null;
+}
+
+async function assignReceipt(payment) {
+  if (!payment.receiptNo) payment.receiptNo = await nextReceiptNo(receiptYear(payment));
+  if (!payment.verifyCode) payment.verifyCode = makeVerifyCode();
+}
+
+// Payments saved before receipt numbers existed get them in payment-date order.
+async function assignMissingReceipts() {
+  const blank = { $in: [null, ""] };
+  const missing = await Payment.find({ $or: [{ receiptNo: blank }, { verifyCode: blank }] });
+  if (missing.length === 0) return;
+  missing.sort((a, b) =>
+    String(a.paymentDate || "").localeCompare(String(b.paymentDate || "")) ||
+    new Date(a.createdAt) - new Date(b.createdAt)
+  );
+  for (const p of missing) {
+    await assignReceipt(p);
+    await p.save();
+  }
+  console.log(`Receipt numbers assigned to ${missing.length} older payment(s).`);
 }
 
 app.get("/health", (req, res) => {
@@ -421,7 +491,11 @@ app.delete("/groups/:id/documents/:docId", async (req, res) => {
 
 app.post("/payments", async (req, res) => {
   try {
-    const payment = await Payment.create(req.body);
+    // eslint-disable-next-line no-unused-vars
+    const { _id, receiptNo, verifyCode, ...fields } = req.body || {}; // the server assigns these
+    const payment = new Payment(fields);
+    await assignReceipt(payment);
+    await payment.save();
     res.json(payment);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -439,7 +513,9 @@ app.get("/payments", async (req, res) => {
 
 app.put("/payments/:id", async (req, res) => {
   try {
-    const payment = await Payment.findByIdAndUpdate(req.params.id, { $set: req.body }, { new: true });
+    // eslint-disable-next-line no-unused-vars
+    const { _id, receiptNo, verifyCode, ...fields } = req.body || {}; // fixed once issued
+    const payment = await Payment.findByIdAndUpdate(req.params.id, { $set: fields }, { new: true });
     res.json(payment);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -450,6 +526,35 @@ app.delete("/payments/:id", async (req, res) => {
   try {
     await Payment.findByIdAndDelete(req.params.id);
     res.json({ message: "Deleted payment" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Public: the receipt's QR opens the website, which asks this endpoint whether
+// the code belongs to a real receipt. Only what is printed on the receipt is returned.
+app.get("/verify/:code", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const code = normalizeCode(req.params.code);
+    const payment = code ? await Payment.findOne({ verifyCode: code }) : null;
+    if (!payment) return res.status(404).json({ found: false });
+    const byId = (Model, id) => (mongoose.isValidObjectId(id) ? Model.findById(id) : null);
+    const [group, client] = await Promise.all([byId(Group, payment.groupId), byId(Client, payment.clientId)]);
+    const member = group?.members?.find((m) => String(m._id) === payment.memberId);
+    res.json({
+      found: true,
+      receiptNo: payment.receiptNo,
+      customerName: (client?.firstName || client?.name || "").trim(),
+      groupName: group?.name || "",
+      groupNumber: group?.groupNumber || "",
+      ticketNo: member?.ticketNo || "",
+      month: payment.month,
+      year: payment.year,
+      amount: payment.amount,
+      paymentDate: payment.paymentDate,
+      mode: payment.mode,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
